@@ -1,0 +1,29 @@
+[project]
+name = "splatforge"
+version = "0.1.0"
+description = "3D Gaussian Splatting from scratch: a PyTorch reference renderer, hand-written CUDA kernels, and a WebGPU viewer."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "torch>=2.4",
+    "numpy",
+    "pillow",
+    "scipy",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools.packages.find]
+include = ["splatforge*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
