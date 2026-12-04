@@ -41,6 +41,13 @@ def test_export_round_trip(tmp_path):
     # padding splats are invisible
     assert (d["opacities"][n:] == 0).all()
 
+    # file_order says which original splat sits in each slot
+    order = info["file_order"]
+    assert len(order) == 4 * 256 and (order[order >= 0] < n).all()
+    assert sorted(order[order >= 0].tolist()) == list(range(n))
+    real = order >= 0
+    np.testing.assert_allclose(d["means"][real], g.means.detach().numpy()[order[real]], atol=1e-3)
+
     # match decoded splats back to the originals by position
     means = g.means.detach().numpy()
     dec = d["means"][:n]

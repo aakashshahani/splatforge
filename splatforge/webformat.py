@@ -127,6 +127,7 @@ def export(gaussians, path, codebook_size: int = 4096, min_opacity: float = 1 / 
         rest = gaussians.sh_rest.detach()[torch.from_numpy(keep).to(gaussians.sh_rest.device)]
 
     n = len(means)
+    kept = np.nonzero(keep)[0]
     order = morton_order(means)
     means, log_s, quats, opac, rgb = means[order], log_s[order], quats[order], opac[order], rgb[
         order
@@ -188,6 +189,9 @@ def export(gaussians, path, codebook_size: int = 4096, min_opacity: float = 1 / 
 
     headers = np.concatenate([p_lo, p_hi, s_lo, s_hi, c_lo, c_hi], 1).astype(np.float32)
     chunk_order = np.random.default_rng(seed).permutation(num_chunks)
+    # which original splat ends up in each slot of the file (-1 for padding)
+    slots = np.concatenate([kept[order], np.full(pad, -1)])
+    file_order = slots.reshape(num_chunks, CHUNK)[chunk_order].ravel()
 
     with open(path, "wb") as f:
         f.write(MAGIC)
@@ -200,7 +204,7 @@ def export(gaussians, path, codebook_size: int = 4096, min_opacity: float = 1 / 
 
     size = 24 + len(cb) + (-len(cb) % 4) + num_chunks * (72 + CHUNK * 20)
     return {"splats": n, "chunks": num_chunks, "bytes": size, "sh_degree": degree,
-            "codebook": len(codebook), "sh_mean_abs_error": sh_err}
+            "codebook": len(codebook), "sh_mean_abs_error": sh_err, "file_order": file_order}
 
 
 def load(path) -> dict:

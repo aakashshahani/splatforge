@@ -52,6 +52,7 @@ def main():
         g = g.cuda()
     raw = out / "scene.sfg"
     info = webformat.export(g, raw, codebook_size=args.codebook)
+    np.save(run / "web_order.npy", info["file_order"])  # lets per-splat extras follow the file
     with open(raw, "rb") as src, gzip.open(out / "scene.sfg.gz", "wb", compresslevel=9) as dst:
         shutil.copyfileobj(src, dst)
     raw.unlink()
