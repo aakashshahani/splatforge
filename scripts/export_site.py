@@ -115,6 +115,16 @@ def main():
     cap_text = (f"with a cap of {cap / 1e6:.1f} million splats, which "
                 + ("was reached" if peak >= cap else "none of these scenes reached"))
 
+    # link-preview image: a hero-scene render cropped to 1200x630
+    if compare:
+        im = Image.open(web / compare[len(compare) // 2]["render"]).convert("RGB")
+        w, h = 1200, 630
+        scale = max(w / im.width, h / im.height)
+        size = (round(im.width * scale), round(im.height * scale))
+        im = im.resize(size, Image.Resampling.LANCZOS)
+        left, top = (im.width - w) // 2, (im.height - h) // 2
+        im.crop((left, top, left + w, top + h)).save(story / "og.jpg", quality=86, optimize=True)
+
     bench = json.loads((outputs / "bench.json").read_text())
     gpu = cfg.get("gpu") or bench.get("gpu", "GPU")
     hero_res = results[args.runs.index(args.hero)]
