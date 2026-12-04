@@ -105,8 +105,9 @@ export class SplatRenderer {
     this.codebook = buf(header.codebook.byteLength);
     if (header.codebook.byteLength) d.queue.writeBuffer(this.codebook, 0, header.codebook);
     this.splats = buf(n * 32);
-    this.keys = [buf(n * 4), buf(n * 4)];
-    this.vals = [buf(n * 4), buf(n * 4)];
+    const rw = storage | GPUBufferUsage.COPY_SRC;
+    this.keys = [buf(n * 4, rw), buf(n * 4, rw)];
+    this.vals = [buf(n * 4, rw), buf(n * 4, rw)];
     const blocks = Math.ceil(n / 1024);
     this.hist = buf(blocks * 256 * 4);
     this.sums = buf(1024 * 4);
@@ -241,31 +242,7 @@ export class SplatRenderer {
       pass.setBindGroup(0, this.preprocessBG);
       pass.dispatchWorkgroups(Math.ceil(this.loaded / 256));
 
-      pass.setPipeline(this.sortPipes.setup);
-      pass.setBindGroup(0, this.sortBG.setup[0]);
-      pass.dispatchWorkgroups(1);
-
-      for (let p2 = 0; p2 < 2; p2++) {
-        pass.setPipeline(this.sortPipes.histogram);
-        pass.setBindGroup(0, this.sortBG.histogram[p2]);
-        pass.setBindGroup(1, this.passBG[0][p2]);
-        pass.dispatchWorkgroupsIndirect(this.indirect, 0);
-
-        pass.setPipeline(this.sortPipes.scan_local);
-        pass.setBindGroup(0, this.sortBG.scan_local[p2]);
-        pass.dispatchWorkgroupsIndirect(this.indirect, 12);
-        pass.setPipeline(this.sortPipes.scan_sums);
-        pass.setBindGroup(0, this.sortBG.scan_sums[p2]);
-        pass.dispatchWorkgroups(1);
-        pass.setPipeline(this.sortPipes.scan_add);
-        pass.setBindGroup(0, this.sortBG.scan_add[p2]);
-        pass.dispatchWorkgroupsIndirect(this.indirect, 12);
-
-        pass.setPipeline(this.sortPipes.scatter);
-        pass.setBindGroup(0, this.sortBG.scatter[p2]);
-        pass.setBindGroup(1, this.passBG[1][p2]);
-        pass.dispatchWorkgroupsIndirect(this.indirect, 0);
-      }
+      this.encodeSort(pass);
       pass.end();
     }
 
@@ -287,6 +264,64 @@ export class SplatRenderer {
     }
     rp.end();
     d.queue.submit([enc.finish()]);
+  }
+
+  private encodeSort(pass: GPUComputePassEncoder) {
+    pass.setPipeline(this.sortPipes.setup);
+    pass.setBindGroup(0, this.sortBG.setup[0]);
+    pass.dispatchWorkgroups(1);
+
+    for (let p2 = 0; p2 < 2; p2++) {
+      pass.setPipeline(this.sortPipes.histogram);
+      pass.setBindGroup(0, this.sortBG.histogram[p2]);
+      pass.setBindGroup(1, this.passBG[0][p2]);
+      pass.dispatchWorkgroupsIndirect(this.indirect, 0);
+
+      pass.setPipeline(this.sortPipes.scan_local);
+      pass.setBindGroup(0, this.sortBG.scan_local[p2]);
+      pass.dispatchWorkgroupsIndirect(this.indirect, 12);
+      pass.setPipeline(this.sortPipes.scan_sums);
+      pass.setBindGroup(0, this.sortBG.scan_sums[p2]);
+      pass.dispatchWorkgroups(1);
+      pass.setPipeline(this.sortPipes.scan_add);
+      pass.setBindGroup(0, this.sortBG.scan_add[p2]);
+      pass.dispatchWorkgroupsIndirect(this.indirect, 12);
+
+      pass.setPipeline(this.sortPipes.scatter);
+      pass.setBindGroup(0, this.sortBG.scatter[p2]);
+      pass.setBindGroup(1, this.passBG[1][p2]);
+      pass.dispatchWorkgroupsIndirect(this.indirect, 0);
+    }
+  }
+
+  /** Sort `keys` on the GPU with the same passes the renderer uses; returns (keys, vals). */
+  async debugSort(keys: Uint32Array<ArrayBuffer>): Promise<[Uint32Array, Uint32Array]> {
+    const d = this.device;
+    const n = keys.length;
+    if (n > this.capacity) throw new Error("debugSort: allocate a big enough scene first");
+    d.queue.writeBuffer(this.keys[0], 0, keys);
+    d.queue.writeBuffer(this.vals[0], 0, new Uint32Array(n).map((_, i) => i));
+    d.queue.writeBuffer(this.info, 0, new Uint32Array([n, 0, 0, 0]));
+    const enc = d.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.encodeSort(pass);
+    pass.end();
+    const read = (src: GPUBuffer) => {
+      const b = d.createBuffer({ size: n * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      enc.copyBufferToBuffer(src, 0, b, 0, n * 4);
+      return b;
+    };
+    const rk = read(this.keys[0]);
+    const rv = read(this.vals[0]);
+    d.queue.submit([enc.finish()]);
+    await Promise.all([rk.mapAsync(GPUMapMode.READ), rv.mapAsync(GPUMapMode.READ)]);
+    const out: [Uint32Array, Uint32Array] = [
+      new Uint32Array(rk.getMappedRange().slice(0)),
+      new Uint32Array(rv.getMappedRange().slice(0)),
+    ];
+    rk.destroy();
+    rv.destroy();
+    return out;
   }
 
   /** Number of splats that survived culling last frame (async, for the stats readout). */

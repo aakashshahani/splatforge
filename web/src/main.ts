@@ -67,6 +67,12 @@ async function main() {
     el.classList.add("glass");
   }
 
+  if (new URLSearchParams(location.search).has("selftest")) {
+    const { runSelfTest } = await import("./selftest");
+    await runSelfTest(renderer);
+    return;
+  }
+
   const scenes: SceneEntry[] = await (await fetch(`${base}scenes/index.json`)).json();
   const nav = $<HTMLElement>(".scenes");
   for (const s of scenes) {
