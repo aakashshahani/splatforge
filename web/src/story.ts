@@ -9,6 +9,7 @@ interface StoryData {
   compression: number;
   timelapse: { frames: { step: number; src: string }[]; caption: string };
   compare: { name: string; photo: string; render: string; psnr: number }[];
+  scenes?: { id: string; title: string; dataset: string; thumb: string; splats: number; psnr: number }[];
   profile: { label: string; ms: number; detail: string }[];
   profile_note: string;
   results: {
@@ -274,6 +275,32 @@ function profileChart(data: StoryData) {
     </table>`;
 }
 
+// ------------------------------------------------------------- gallery
+
+function gallery(data: StoryData) {
+  const host = $<HTMLElement>("#gallery");
+  if (!data.scenes?.length) {
+    $<HTMLElement>("#scenes").hidden = true;
+    return;
+  }
+  for (const s of data.scenes) {
+    const a = document.createElement("a");
+    a.href = `viewer.html#${s.id}`;
+    const img = document.createElement("img");
+    img.src = `${base}${s.thumb}`;
+    img.alt = `${s.title}, rendered by splatforge`;
+    img.loading = "lazy";
+    const title = document.createElement("span");
+    title.className = "g-title";
+    title.textContent = s.title;
+    const meta = document.createElement("span");
+    meta.className = "g-meta";
+    meta.textContent = `${s.dataset}, ${(s.splats / 1e6).toFixed(2)} million splats, ${s.psnr.toFixed(2)} dB`;
+    a.append(img, title, meta);
+    host.append(a);
+  }
+}
+
 // ------------------------------------------------------------- results
 
 function results(data: StoryData) {
@@ -314,6 +341,7 @@ async function main() {
   timelapse(data);
   compare(data);
   profileChart(data);
+  gallery(data);
   results(data);
 }
 

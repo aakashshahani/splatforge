@@ -774,3 +774,55 @@ td .scene-set {
   color: var(--graphite);
   box-shadow: none;
 }
+
+/* ---- gallery ---- */
+
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 32px 24px;
+}
+
+.gallery a {
+  display: block;
+  text-decoration: none;
+}
+
+.gallery img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 12px;
+  transition: transform 0.35s ease;
+}
+
+.gallery a:hover img {
+  transform: scale(1.015);
+}
+
+.gallery .g-title {
+  display: block;
+  margin-top: 12px;
+  font-weight: 700;
+  font-size: var(--t-1);
+}
+
+.gallery .g-meta {
+  display: block;
+  font-size: 0.9375rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .gallery {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery img {
+    transition: none;
+  }
+}

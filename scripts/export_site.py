@@ -54,7 +54,7 @@ def main():
         shutil.rmtree(story)
     story.mkdir(parents=True)
 
-    results, manifests = [], {}
+    results, manifests, gallery = [], {}, []
     for rid in args.runs:
         run = outputs / rid
         metrics = json.loads((run / "metrics.json").read_text())["summary"]
@@ -69,6 +69,15 @@ def main():
             "minutes": log[-1]["seconds"] / 60, "splats": manifest["splats"],
             "mb": stats["download_bytes"] / 2**20,
         })
+        # gallery tile: the render of a held-out view from the middle of the sequence
+        views = json.loads((run / "metrics.json").read_text())["per_view"]
+        stem = Path(views[len(views) // 2]["name"]).stem
+        pair = Image.open(run / "renders" / f"{stem}.png").convert("RGB")
+        half = pair.crop((pair.width // 2, 0, pair.width, pair.height))
+        save_jpg(half, web / f"story/{rid}/thumb.jpg", 720, 82)
+        gallery.append({"id": rid, "title": TITLES.get(rid, rid), "dataset": DATASET.get(rid, ""),
+                        "thumb": f"story/{rid}/thumb.jpg", "splats": manifest["splats"],
+                        "psnr": metrics["psnr"]})
 
     hero_run = outputs / args.hero
     hm = manifests[args.hero]
@@ -121,6 +130,7 @@ def main():
                        f"{hero_res['minutes']:.0f} minutes on an {gpu}.",
         },
         "compare": compare,
+        "scenes": gallery,
         "profile": bench["variants"],
         "profile_note": bench["note"],
         "results": results,
