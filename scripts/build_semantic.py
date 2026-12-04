@@ -46,6 +46,8 @@ def main():
     ap.add_argument("--codebook", type=int, default=4096)
     ap.add_argument("--max-views", type=int, default=0)
     ap.add_argument("--pca-views", type=int, default=24)
+    ap.add_argument("--masks", action="store_true",
+                    help="sharpen features with Segment Anything object masks")
     args = ap.parse_args()
 
     run = Path(args.run)
@@ -58,12 +60,20 @@ def main():
 
     t0 = time.time()
     clip = semantic.Clip()
+    segmenter = semantic.Segmenter() if args.masks else None
+
+    def features(img):
+        f = semantic.dense_features(img, clip)
+        if segmenter is not None:
+            masked, covered = semantic.mask_features(img, segmenter.masks(img), clip)
+            f = semantic.combine(f, masked, covered)
+        return f
 
     # PCA basis from a spread-out subset of views
     pick = np.linspace(0, len(imgs) - 1, min(args.pca_views, len(imgs))).round().astype(int)
     sample = []
     for i in pick:
-        f = semantic.dense_features(imgs[i], clip)
+        f = features(imgs[i])
         sample.append(f.reshape(-1, 512)[torch.randperm(f.shape[0] * f.shape[1])[:4000]])
     mean, basis = semantic.fit_pca(torch.cat(sample), args.pca)
     var = torch.cat(sample).sub(mean).matmul(basis.T).var(0).sum()
@@ -72,13 +82,13 @@ def main():
 
     maps = []
     for i, img in enumerate(imgs):
-        f = semantic.dense_features(img, clip)
+        f = features(img)
         maps.append(((f - mean) @ basis.T).half().cpu())
         if i % 20 == 0:
             print(f"  features {i + 1}/{len(imgs)} ({time.time() - t0:.0f}s)", flush=True)
     text_neg = clip.texts(semantic.CANONICAL_NEGATIVES)
     text_vocab = clip.texts(VOCAB)
-    del clip
+    clip = segmenter = None  # free GPU memory before lifting
     torch.cuda.empty_cache()
 
     g = Gaussians.load_ply(run / "point_cloud.ply").cuda()

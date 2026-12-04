@@ -41,3 +41,20 @@ def test_relevancy_prefers_the_query():
     r = semantic.relevancy(feats, q, negs)
     assert r[0] > 0.99 and r[1] < r[0]
     assert ((r >= 0) & (r <= 1)).all()
+
+
+def test_mask_features_paint_the_smallest_mask_on_top():
+    img = torch.zeros(64, 64, 3, dtype=torch.uint8)
+    img[:, :, 0] = 200
+    img[16:32, 16:32] = torch.tensor([0, 0, 255], dtype=torch.uint8)
+    big = torch.zeros(64, 64, dtype=torch.bool)
+    big[8:56, 8:56] = True
+    small = torch.zeros(64, 64, dtype=torch.bool)
+    small[16:32, 16:32] = True
+    feats, covered = semantic.mask_features(img, torch.stack([small, big]), FakeClip(), down=8)
+    assert covered[1:7, 1:7].all() and not covered[0, 0]
+    # the small blue square's cells carry a blue-ish feature, the rest of the big mask red
+    assert feats[2, 2, 2] > feats[2, 2, 0]
+    assert feats[5, 5, 0] > feats[5, 5, 2]
+    mixed = semantic.combine(torch.zeros_like(feats) + feats.mean(), feats, covered)
+    assert torch.allclose(mixed.norm(dim=-1)[covered], torch.ones(int(covered.sum())), atol=1e-5)

@@ -147,3 +147,77 @@ def relevancy(features: torch.Tensor, query: torch.Tensor, negatives: torch.Tens
     neg = features @ negatives.T / temperature  # (N, M)
     pair = torch.exp(q)[:, None] / (torch.exp(q)[:, None] + torch.exp(neg))
     return pair.min(dim=1).values
+
+
+# ---- optional: object masks for crisper boundaries -------------------------------------
+
+
+class Segmenter:
+    """Automatic object masks from Segment Anything (via transformers' mask-generation)."""
+
+    def __init__(self, device="cuda", model="facebook/sam-vit-base", points_per_batch=64):
+        from transformers import pipeline
+
+        self.pipe = pipeline("mask-generation", model=model, device=device,
+                             points_per_batch=points_per_batch)
+
+    @torch.no_grad()
+    def masks(self, image: torch.Tensor, min_area: float = 0.002) -> torch.Tensor:
+        """image: (H, W, 3) uint8 -> (M, H, W) bool masks, smallest first."""
+        from PIL import Image
+
+        out = self.pipe(Image.fromarray(image.cpu().numpy()), points_per_batch=64)
+        masks = [torch.as_tensor(np_mask) for np_mask in out["masks"]]
+        if not masks:
+            return torch.zeros(0, *image.shape[:2], dtype=torch.bool)
+        m = torch.stack(masks).bool()
+        area = m.flatten(1).float().mean(1)
+        m = m[area >= min_area]
+        return m[torch.argsort(m.flatten(1).sum(1))]
+
+
+@torch.no_grad()
+def mask_features(image: torch.Tensor, masks: torch.Tensor, clip, down: int = 8,
+                  pad: float = 0.1, batch: int = 32):
+    """Embed each mask's object (background greyed out) and paint it into a low-res map.
+
+    Returns (features (h, w, 512), covered (h, w) bool). Where masks overlap, the
+    smallest (most specific) one wins.
+    """
+    H, W = image.shape[:2]
+    dev = clip.device
+    h, w = math.ceil(H / down), math.ceil(W / down)
+    feats = torch.zeros(h, w, 512, device=dev)
+    covered = torch.zeros(h, w, dtype=torch.bool, device=dev)
+    if len(masks) == 0:
+        return feats, covered
+    x = image.to(dev).permute(2, 0, 1).float() / 255
+    grey = x.mean(dim=(1, 2), keepdim=True)
+    crops = []
+    for m in masks:
+        m = m.to(dev)
+        ys, xs = torch.nonzero(m, as_tuple=True)
+        y0, y1, x0, x1 = ys.min().item(), ys.max().item() + 1, xs.min().item(), xs.max().item() + 1
+        side = max(y1 - y0, x1 - x0)
+        cy, cx = (y0 + y1) // 2, (x0 + x1) // 2
+        half = int(side * (1 + pad)) // 2 + 1
+        ya, yb = max(0, cy - half), min(H, cy + half)
+        xa, xb = max(0, cx - half), min(W, cx + half)
+        obj = torch.where(m[None, ya:yb, xa:xb], x[:, ya:yb, xa:xb], grey)
+        crops.append(F.interpolate(obj[None], size=(224, 224), mode="bilinear",
+                                   align_corners=False, antialias=True))
+    crops = torch.cat(crops)
+    emb = torch.cat([clip.images(crops[i : i + batch]) for i in range(0, len(crops), batch)])
+    # paint largest first so the smallest mask covering a cell ends up on top
+    low = F.interpolate(masks.float()[:, None].to(dev), size=(h, w), mode="area")[:, 0] > 0.5
+    for i in reversed(range(len(masks))):
+        feats[low[i]] = emb[i]
+        covered |= low[i]
+    return feats, covered
+
+
+def combine(pyramid: torch.Tensor, masked: torch.Tensor, covered: torch.Tensor,
+            mask_weight: float = 2.0) -> torch.Tensor:
+    """Object features where a mask exists, nudged by the crop pyramid for context."""
+    mixed = F.normalize(pyramid + mask_weight * masked, dim=-1)
+    return torch.where(covered[..., None], mixed, pyramid)
