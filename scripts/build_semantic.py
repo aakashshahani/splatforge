@@ -61,9 +61,14 @@ def main():
         cams, imgs = cams[::step][: args.max_views], imgs[::step][: args.max_views]
 
     t0 = time.time()
-    # phase 1: object masks for every photo, with SAM alone on the GPU (kept small, on CPU)
+    # phase 1: object masks for every photo, with SAM alone on the GPU (kept small, on
+    # CPU, and cached on disk so a rerun skips this phase)
     small_masks = {}
-    if args.masks:
+    cache = run / f"sam_masks_{len(imgs)}.pt"
+    if args.masks and cache.exists():
+        small_masks = torch.load(cache)
+        print(f"  masks: loaded {len(small_masks)} from cache", flush=True)
+    elif args.masks:
         segmenter = semantic.Segmenter()
         for i, img in enumerate(imgs):
             small_masks[i] = segmenter.masks(img, full_res=False).cpu()
@@ -72,13 +77,16 @@ def main():
         segmenter = None
         gc.collect()
         torch.cuda.empty_cache()
+        torch.save(small_masks, cache)
+    # with masks for detail, the crop pyramid only needs to supply context
+    scales = (0.3, 0.5) if args.masks else (0.15, 0.3, 0.5)
 
     # phase 2: CLIP features, with CLIP alone on the GPU
     clip = semantic.Clip()
 
     def features_of(i):
         img = imgs[i]
-        f = semantic.dense_features(img, clip, down=args.down)
+        f = semantic.dense_features(img, clip, scales=scales, down=args.down)
         if args.masks:
             m = semantic.upsample_masks(small_masks[i].to(clip.device), *img.shape[:2])
             masked, covered = semantic.mask_features(img, m, clip, down=args.down)
