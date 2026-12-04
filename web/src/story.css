@@ -758,6 +758,8 @@ td .scene-set {
 .ask-stage {
   position: relative;
   aspect-ratio: 16 / 9;
+  max-height: 78vh;
+  width: 100%;
   border-radius: 14px;
   overflow: hidden;
   background: #15191b;
@@ -771,25 +773,41 @@ td .scene-set {
   display: block;
 }
 
+.ask-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 48px 20px 18px;
+  background: linear-gradient(to top, rgb(30 35 38 / 0.85), rgb(30 35 38 / 0));
+}
+
+.ask-caption {
+  margin: 0 0 12px;
+  font-size: 0.9375rem;
+  color: var(--paper);
+}
+
 .ask-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 16px;
 }
 
 .ask-chips button {
   padding: 7px 16px;
   border: 0;
   border-radius: 999px;
-  background: rgb(233 236 234 / 0.08);
-  box-shadow: inset 0 0 0 1px var(--edge);
+  background: rgb(30 35 38 / 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 1px rgb(233 236 234 / 0.18);
   color: var(--paper);
   font-size: 0.9375rem;
 }
 
 .ask-chips button:hover {
-  background: rgb(233 236 234 / 0.14);
+  box-shadow: inset 0 0 0 1px rgb(233 236 234 / 0.45);
 }
 
 .ask-chips button[aria-pressed="true"] {
@@ -839,6 +857,13 @@ td .scene-set {
 }
 
 @media (max-width: 640px) {
+  .ask-stage {
+    aspect-ratio: 3 / 4;
+  }
+  .ask-chips button {
+    padding: 6px 12px;
+    font-size: 0.875rem;
+  }
   .gallery {
     grid-template-columns: 1fr;
   }

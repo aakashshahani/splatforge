@@ -1,5 +1,6 @@
 import "./style.css";
 import { cameraCenter, Controls, fitFocal, frustumLines, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
+import { AdaptiveResolution } from "./adaptive";
 import { loadScene } from "./loader";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch, textEncoder } from "./semantic";
@@ -338,10 +339,10 @@ async function main() {
   });
 
   // ---- frame loop ----
-  const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const w = Math.round(canvas.clientWidth * dpr);
-    const h = Math.round(canvas.clientHeight * dpr);
+  const res = new AdaptiveResolution(0.5, 1);
+  const resize = (dt: number) => {
+    res.update(dt);
+    const [w, h] = res.size(canvas.clientWidth, canvas.clientHeight);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -391,7 +392,7 @@ async function main() {
   const loop = (now: number) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    resize();
+    resize(dt);
     if (manifest && controls && tour) {
       let pose: Pose;
       if (touring) {

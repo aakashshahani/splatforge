@@ -56,7 +56,7 @@ function axesOf(R: number[]) {
   };
 }
 
-function lookRotation(forward: Vec3, up: Vec3): number[] {
+export function lookRotation(forward: Vec3, up: Vec3): number[] {
   const f = norm(forward);
   let down = sub(scale(f, dot(up, f)), up);
   if (Math.hypot(...down) < 1e-6) down = norm(cross(f, [1, 0, 0]));
@@ -287,4 +287,46 @@ export function frustumLines(cams: CaptureCamera[], size: number): Float32Array<
     }
   }
   return new Float32Array(out);
+}
+
+/** The point the capture cameras look at: least-squares nearest point to all their rays. */
+export function focusPoint(cams: CaptureCamera[]): Vec3 {
+  const A = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const b = [0, 0, 0];
+  for (const c of cams) {
+    const o = cameraCenter(c);
+    const f = axesOf(c.R).forward;
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        const m = (i === j ? 1 : 0) - f[i] * f[j];
+        A[3 * i + j] += m;
+        b[i] += m * o[j];
+      }
+    }
+  }
+  // solve the 3x3 system with Cramer's rule
+  const det3 = (m: number[]) =>
+    m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
+    m[2] * (m[3] * m[7] - m[4] * m[6]);
+  const D = det3(A);
+  if (Math.abs(D) < 1e-9) return cameraCenter(cams[0]);
+  const col = (k: number) => A.map((v, idx) => (idx % 3 === k ? b[Math.floor(idx / 3)] : v));
+  return [det3(col(0)) / D, det3(col(1)) / D, det3(col(2)) / D];
+}
+
+/** A pose pulled back from `p` along its line to `target`, raised, looking at `target`. */
+export function pullBack(p: Pose, target: Vec3, up: Vec3, distance: number, rise: number): Pose {
+  const away = norm(sub(p.position, target));
+  const position = add(add(target, scale(away, distance)), scale(norm(up), rise));
+  return { position, R: lookRotation(sub(target, position), norm(up)) };
+}
+
+export function blendPose(a: Pose, b: Pose, t: number): Pose {
+  const fa = axesOf(a.R).forward;
+  const fb = axesOf(b.R).forward;
+  const up = scale(add(scale(axesOf(a.R).down, 1 - t), scale(axesOf(b.R).down, t)), -1);
+  return {
+    position: add(scale(a.position, 1 - t), scale(b.position, t)),
+    R: lookRotation(norm(add(scale(fa, 1 - t), scale(fb, t))), norm(up)),
+  };
 }

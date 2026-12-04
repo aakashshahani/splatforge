@@ -121,9 +121,13 @@
           </p>
         </div>
         <figure class="ask">
-          <div class="ask-stage"><canvas id="ask-canvas" aria-label="Searchable 3D scene"></canvas></div>
-          <div class="ask-chips" role="group" aria-label="Words to search for"></div>
-          <figcaption id="ask-caption"></figcaption>
+          <div class="ask-stage">
+            <canvas id="ask-canvas" aria-label="Searchable 3D scene"></canvas>
+            <div class="ask-overlay">
+              <p class="ask-caption" id="ask-caption" aria-live="polite"></p>
+              <div class="ask-chips" role="group" aria-label="Words to search for"></div>
+            </div>
+          </div>
         </figure>
       </section>
 

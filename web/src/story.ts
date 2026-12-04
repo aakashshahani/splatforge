@@ -66,8 +66,10 @@ async function hero(data: StoryData) {
     const shrink = smooth(0.18, 0.5, progress) * (1 - smooth(0.72, 0.95, progress));
     if (player) {
       player.splatScale = 1 - 0.86 * shrink;
-      // the third beat is about the photos: show where each one was taken
-      player.linesMix = smooth(0.6, 0.7, progress) * (1 - smooth(0.9, 0.98, progress));
+      // the third beat is about the photos: pull back and show where each one was taken
+      const beat = smooth(0.6, 0.72, progress) * (1 - smooth(0.92, 0.99, progress));
+      player.overview = beat;
+      player.linesMix = smooth(0.66, 0.76, progress) * (1 - smooth(0.9, 0.97, progress));
     }
   };
   window.addEventListener("scroll", onScroll, { passive: true });
@@ -98,11 +100,27 @@ async function ask(data: StoryData) {
   const section = $<HTMLElement>("#ask");
   section.hidden = false;
   $<HTMLElement>(".ask-link").hidden = false;
+  const caption = $<HTMLElement>("#ask-caption");
+  caption.textContent = "Loading the searchable scene…";
 
+  // don't download or render a second scene until someone scrolls near it
+  await new Promise<void>((resolve) => {
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) {
+        io.disconnect();
+        resolve();
+      }
+    }, { rootMargin: "900px 0px" });
+    io.observe(section);
+  });
   const player = await ScenePlayer.create($<HTMLCanvasElement>("#ask-canvas"), dir, { speed: 140 });
   const search = await player.loadSearch();
+  // biggest, clearest matches first, so the demo opens on something obvious
+  const order = search.suggestions
+    .map((s) => ({ s, coverage: search.score(s.embedding).coverage }))
+    .sort((a, b) => b.coverage - a.coverage)
+    .map((x) => x.s);
   const chips = $<HTMLElement>(".ask-chips");
-  const caption = $<HTMLElement>("#ask-caption");
   const buttons: HTMLButtonElement[] = [];
   let autoplay = !reducedMotion;
 
@@ -113,14 +131,14 @@ async function ask(data: StoryData) {
       caption.textContent = "Pick a word to search the scene.";
       return;
     }
-    const s = search.suggestions[i];
+    const s = order[i];
     const r = await player.highlight(s.embedding);
     if (r) {
       caption.textContent = `“${s.label}”: ${(r.coverage * 100).toFixed(1)}% of the scene's blobs match.`;
     }
   };
 
-  search.suggestions.forEach((s, i) => {
+  order.forEach((s, i) => {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = s.label;
@@ -137,11 +155,15 @@ async function ask(data: StoryData) {
   // cycle through the suggestions until someone clicks one
   let next = 0;
   let inView = false;
+  if (autoplay) {
+    pick(0);
+    next = 1;
+  }
   new IntersectionObserver(([e]) => (inView = e.isIntersecting), { threshold: 0.5 }).observe(section);
   window.setInterval(() => {
-    if (!autoplay || !inView || !search.suggestions.length) return;
+    if (!autoplay || !inView || !order.length) return;
     pick(next);
-    next = (next + 1) % search.suggestions.length;
+    next = (next + 1) % order.length;
   }, 3200);
 }
 

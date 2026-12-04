@@ -1,6 +1,10 @@
 // A self-contained live scene on a canvas: loads a scene, runs a camera, renders only
 // while visible. Used by the story page (hero and the search demo).
-import { cameraCenter, fitFocal, frustumLines, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
+import {
+  blendPose, cameraCenter, fitFocal, focusPoint, frustumLines, pullBack, Tour, viewMatrix,
+  type CaptureCamera, type Pose, type Vec3,
+} from "./camera";
+import { AdaptiveResolution } from "./adaptive";
 import { loadScene } from "./loader";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch } from "./semantic";
@@ -14,6 +18,7 @@ export interface Manifest {
   depth_range: [number, number];
   cameras: CaptureCamera[];
   scale: number;
+  up: Vec3;
   searchable?: boolean;
 }
 
@@ -25,10 +30,15 @@ export class ScenePlayer {
   searchTarget = 0;
   /** 0..1 visibility of the capture-camera frustums */
   linesMix = 0;
+  /** 0..1 pull back from the capture path to an overview of all the capture cameras */
+  overview = 0;
+  private focus: Vec3 | null = null;
+  private rig = 1;
   private linesReady = false;
   private searchMix = 0;
   private search: SceneSearch | null = null;
   private visible = true;
+  private res = new AdaptiveResolution(0.5, 1);
   private tourDist = 0;
   private start = performance.now();
   readonly tour: Tour;
@@ -104,15 +114,27 @@ export class ScenePlayer {
     const dt = Math.min(0.1, (now - last) / 1000);
     if (this.visible) {
       const c = this.canvas;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const w = Math.round(c.clientWidth * dpr);
-      const h = Math.round(c.clientHeight * dpr);
+      this.res.update(dt);
+      const [w, h] = this.res.size(c.clientWidth, c.clientHeight);
       if (c.width !== w || c.height !== h) {
         c.width = w;
         c.height = h;
       }
       this.tourDist += dt * (this.tour.length / this.speed);
-      const base = this.pose ? this.pose(this.tour, this.tourDist) : this.tour.at(this.tourDist);
+      let base = this.pose ? this.pose(this.tour, this.tourDist) : this.tour.at(this.tourDist);
+      if (this.overview > 0) {
+        if (!this.focus) {
+          this.focus = focusPoint(this.manifest.cameras);
+          const f = this.focus;
+          this.rig = Math.max(...this.manifest.cameras.map((c) => {
+            const o = cameraCenter(c);
+            return Math.hypot(o[0] - f[0], o[1] - f[1], o[2] - f[2]);
+          }));
+        }
+        const e = this.overview * this.overview * (3 - 2 * this.overview);
+        const far = pullBack(base, this.focus, this.manifest.up, this.rig * 2.1, this.rig * 1.1);
+        base = blendPose(base, far, e);
+      }
       const px = this.parallax;
       const ease = Math.min(1, dt * 3);
       px.x += (px.tx - px.x) * ease;
@@ -130,7 +152,9 @@ export class ScenePlayer {
       };
       const fy = fitFocal(this.manifest.cameras[0], w, h);
       if (this.linesMix > 0 && !this.linesReady) {
-        this.renderer.setLines(frustumLines(this.manifest.cameras, 0.07 * this.manifest.scale));
+        // every other camera, small: enough to read as a ring without turning into a mesh
+        const cams = this.manifest.cameras.filter((_, i) => i % 2 === 0);
+        this.renderer.setLines(frustumLines(cams, 0.045 * this.manifest.scale));
         this.linesReady = true;
       }
       const m = this.manifest;
