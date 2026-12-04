@@ -100,22 +100,47 @@ class Densifier:
             split &= keep
 
         n_clone, n_split = int(clone.sum()), int(split.sum())
-        self._clone(clone)
-        # _clone appended rows; extend the split mask to match
-        split = torch.cat([split, torch.zeros(n_clone, dtype=torch.bool, device=split.device)])
-        self._split(split)
+        params = {name: getattr(self.g, name).data for name in PARAM_NAMES}
+        clones = {name: t[clone] for name, t in params.items()}
+        children = self._split_children({name: t[split] for name, t in params.items()})
+        extra = {name: torch.cat([clones[name], children[name]]) for name in PARAM_NAMES}
 
-        prune = self.g.opacities < cfg.min_opacity
-        if prune_big:
-            prune |= self.g.scales.max(dim=1).values > cfg.max_world_scale * self.extent
-            if cfg.prune_screen:
-                prune |= self.max_radii > cfg.max_screen_radius
-        n_prune = int(prune.sum())
-        self._keep(~prune)
+        # prune survivors and newcomers alike, then rebuild every parameter once
+        keep = ~split & ~self._prunable(params, prune_big, self.max_radii)
+        new_ok = ~self._prunable(extra, prune_big, None)
+        n_prune = int((~split).sum() - keep.sum()) + int((~new_ok).sum())
+        extra = {name: t[new_ok] for name, t in extra.items()}
+        del params, clones, children
+        self._rebuild(keep, extra)
 
         self._reset_stats()
         torch.cuda.empty_cache()
         return {"cloned": n_clone, "split": n_split, "pruned": n_prune, "total": len(self.g)}
+
+    def _prunable(self, p: dict, prune_big: bool, max_radii) -> torch.Tensor:
+        cfg = self.cfg
+        prune = torch.sigmoid(p["opacity_logits"][:, 0]) < cfg.min_opacity
+        if prune_big:
+            biggest = torch.exp(p["log_scales"]).max(dim=1).values
+            prune |= biggest > cfg.max_world_scale * self.extent
+            if cfg.prune_screen and max_radii is not None:
+                prune |= max_radii > cfg.max_screen_radius
+        return prune
+
+    @staticmethod
+    def _split_children(p: dict, n: int = 2) -> dict:
+        """Replace each Gaussian by n samples from it, each 1.6x smaller."""
+        scales = torch.exp(p["log_scales"]).repeat(n, 1)
+        rots = quat_to_rotmat(p["quats"]).repeat(n, 1, 1)
+        offsets = torch.randn_like(scales) * scales
+        return {
+            "means": p["means"].repeat(n, 1) + (rots @ offsets[..., None]).squeeze(-1),
+            "log_scales": torch.log(scales / (0.8 * n)),
+            "quats": p["quats"].repeat(n, 1),
+            "opacity_logits": p["opacity_logits"].repeat(n, 1),
+            "sh_dc": p["sh_dc"].repeat(n, 1, 1),
+            "sh_rest": p["sh_rest"].repeat(n, 1, 1),
+        }
 
     @torch.no_grad()
     def reset_opacity(self):
@@ -128,58 +153,40 @@ class Densifier:
 
     # -- parameter surgery ---------------------------------------------------
 
-    def _params(self):
-        return {name: getattr(self.g, name) for name in PARAM_NAMES}
+    def _rebuild(self, keep: torch.Tensor, extra: dict[str, torch.Tensor]):
+        """Every parameter becomes cat(old[keep], extra), Adam moments cat(old[keep], 0).
 
-    def _replace(self, name: str, new_data: torch.Tensor, state_fn):
-        old = getattr(self.g, name)
-        state = self.opt.state.pop(old, None)
-        new = torch.nn.Parameter(new_data.contiguous())
-        setattr(self.g, name, new)
-        for group in self.opt.param_groups:
-            group["params"] = [new if p is old else p for p in group["params"]]
-        if state:
-            state["exp_avg"] = state_fn(state["exp_avg"])
-            state["exp_avg_sq"] = state_fn(state["exp_avg_sq"])
-            self.opt.state[new] = state
-
-    def _append(self, extra: dict[str, torch.Tensor]):
-        k = len(next(iter(extra.values())))
-        self.max_radii = torch.cat([self.max_radii, self.max_radii.new_zeros(k)])
-        for name, t in extra.items():
-            old = getattr(self.g, name).data
-            k = len(t)
-            self._replace(
-                name, torch.cat([old, t]),
-                lambda s, k=k: torch.cat([s, torch.zeros(k, *s.shape[1:], device=s.device)]),
-            )
-
-    def _keep(self, mask: torch.Tensor):
-        self.max_radii = self.max_radii[mask]
+        Each tensor is staged through host memory so the GPU never holds the old and new
+        copies at the same time. On a 4 GB card that matters: degree-3 SH coefficients and
+        their two Adam moments alone are about 1 GB at two million splats.
+        """
+        keep_cpu = keep.cpu()
+        n_extra = len(next(iter(extra.values())))
+        self.max_radii = torch.cat([self.max_radii[keep], self.max_radii.new_zeros(n_extra)])
         for name in PARAM_NAMES:
-            self._replace(name, getattr(self.g, name).data[mask], lambda s: s[mask])
+            old = getattr(self.g, name)
+            dev = old.device
+            state = self.opt.state.pop(old, None)
+            data = old.detach().cpu()
+            add = extra[name].cpu()
+            moments = {}
+            if state:
+                for k in ("exp_avg", "exp_avg_sq"):
+                    moments[k] = state.pop(k).cpu()
+            # drop every device reference to the old tensors before allocating new ones
+            slots = [(g, i) for g in self.opt.param_groups for i, q in enumerate(g["params"])
+                     if q is old]
+            for g, i in slots:
+                g["params"][i] = data
+            setattr(self.g, name, None)
+            del old
 
-    def _clone(self, mask: torch.Tensor):
-        if mask.any():
-            self._append({name: p.data[mask] for name, p in self._params().items()})
-
-    def _split(self, mask: torch.Tensor, n: int = 2):
-        if not mask.any():
-            return
-        p = {name: t.data[mask] for name, t in self._params().items()}
-        scales = torch.exp(p["log_scales"]).repeat(n, 1)
-        rots = quat_to_rotmat(p["quats"]).repeat(n, 1, 1)
-        offsets = torch.randn_like(scales) * scales
-        means = p["means"].repeat(n, 1) + (rots @ offsets[..., None]).squeeze(-1)
-        extra = {
-            "means": means,
-            "log_scales": torch.log(scales / (0.8 * n)),
-            "quats": p["quats"].repeat(n, 1),
-            "opacity_logits": p["opacity_logits"].repeat(n, 1),
-            "sh_dc": p["sh_dc"].repeat(n, 1, 1),
-            "sh_rest": p["sh_rest"].repeat(n, 1, 1),
-        }
-        self._append(extra)
-        keep = torch.cat([~mask, torch.ones(n * int(mask.sum()), dtype=torch.bool,
-                                             device=mask.device)])
-        self._keep(keep)
+            new = torch.nn.Parameter(torch.cat([data[keep_cpu], add]).to(dev).contiguous())
+            del data
+            setattr(self.g, name, new)
+            for g, i in slots:
+                g["params"][i] = new
+            if state is not None:
+                for k, m in moments.items():
+                    state[k] = torch.cat([m[keep_cpu], m.new_zeros(n_extra, *m.shape[1:])]).to(dev)
+                self.opt.state[new] = state
