@@ -412,6 +412,8 @@ a {
 /* clean frames for README captures */
 .recording .top,
 .recording .bottom,
+.recording .search,
+.recording .shade,
 .recording .hint,
 .recording .progress {
   display: none;

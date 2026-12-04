@@ -26,6 +26,7 @@ def main():
     ap.add_argument("--fps", type=int, default=15)
     ap.add_argument("--hold", type=float, default=1.5, help="seconds to hold the final frame")
     ap.add_argument("--all", action="store_true", help="use every frame, in order")
+    ap.add_argument("--quality", type=int, default=82)
     args = ap.parse_args()
 
     files = sorted([*Path(args.frames).glob("*.jpg"), *Path(args.frames).glob("*.png")])
@@ -47,7 +48,7 @@ def main():
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     frames[0].save(args.out, save_all=True, append_images=frames[1:], duration=durations, loop=0,
-                   quality=82, method=6)
+                   quality=args.quality, method=6)
     print(f"{len(frames)} frames -> {args.out} ({Path(args.out).stat().st_size / 2**20:.1f} MB)")
 
 
