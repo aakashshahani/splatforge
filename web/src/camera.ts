@@ -13,6 +13,17 @@ export interface CaptureCamera {
   t: number[];
   fy: number;
   height: number;
+  width?: number;
+}
+
+/**
+ * Focal length (pixels) for a w x h canvas that keeps the capture camera's whole field of
+ * view visible: its vertical FOV on landscape screens, its horizontal FOV on portrait ones.
+ */
+export function fitFocal(c: CaptureCamera, w: number, h: number): number {
+  const tanY = c.height / (2 * c.fy);
+  const tanX = tanY * ((c.width ?? c.height * 16 / 9) / c.height);
+  return Math.min(h / (2 * tanY), w / (2 * tanX));
 }
 
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];

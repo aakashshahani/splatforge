@@ -66,7 +66,8 @@ def main():
         fx, fy, cx, cy = c.intrinsics()
         R = im.rotation()
         cam_list.append({"R": R.flatten().round(6).tolist(), "t": im.tvec.round(6).tolist(),
-                         "fy": round(float(fy), 3), "height": int(c.height)})
+                         "fy": round(float(fy), 3), "height": int(c.height),
+                         "width": int(c.width)})
         centers.append(-R.T @ im.tvec)
         ups.append(-R[1])  # camera "up" is minus its y axis
     centers = np.array(centers)

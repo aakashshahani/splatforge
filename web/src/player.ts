@@ -1,6 +1,6 @@
 // A self-contained live scene on a canvas: loads a scene, runs a camera, renders only
 // while visible. Used by the story page (hero and the search demo).
-import { cameraCenter, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
+import { cameraCenter, fitFocal, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
 import { loadScene } from "./loader";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch } from "./semantic";
@@ -28,7 +28,6 @@ export class ScenePlayer {
   private tourDist = 0;
   private start = performance.now();
   readonly tour: Tour;
-  private fovY: number;
 
   private constructor(
     private canvas: HTMLCanvasElement,
@@ -40,8 +39,6 @@ export class ScenePlayer {
     private speed: number,
   ) {
     this.tour = new Tour(manifest.cameras);
-    const c0 = manifest.cameras[0];
-    this.fovY = 2 * Math.atan(c0.height / (2 * c0.fy));
     new IntersectionObserver(([e]) => (this.visible = e.isIntersecting)).observe(canvas);
     requestAnimationFrame((t) => this.loop(t, t));
   }
@@ -99,7 +96,7 @@ export class ScenePlayer {
       }
       this.tourDist += dt * (this.tour.length / this.speed);
       const pose = this.pose ? this.pose(this.tour, this.tourDist) : this.tour.at(this.tourDist);
-      const fy = h / (2 * Math.tan(this.fovY / 2));
+      const fy = fitFocal(this.manifest.cameras[0], w, h);
       const m = this.manifest;
       this.searchMix += (this.searchTarget - this.searchMix) * Math.min(1, dt * 5);
       this.renderer.frame(

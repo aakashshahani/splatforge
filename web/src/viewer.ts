@@ -1,5 +1,5 @@
 import "./style.css";
-import { cameraCenter, Controls, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
+import { cameraCenter, Controls, fitFocal, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
 import { loadScene } from "./loader";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch, textEncoder } from "./semantic";
@@ -119,7 +119,6 @@ async function main() {
   let tourDist = 0;
   let abort: AbortController | null = null;
   let start = performance.now();
-  let fovY = 0.9;
   let currentId = "";
 
   const stopTour = () => {
@@ -147,7 +146,6 @@ async function main() {
     manifest = m;
     renderSceneInfo(m);
     const cam0 = m.cameras[0];
-    fovY = 2 * Math.atan(cam0.height / (2 * cam0.fy));
     tour = new Tour(m.cameras);
     tourDist = 0;
     if (!controls) {
@@ -336,7 +334,7 @@ async function main() {
       canvas.width = w;
       canvas.height = h;
       const pose = tour.at(fraction * tour.length);
-      const fy = h / (2 * Math.tan(fovY / 2));
+      const fy = fitFocal(manifest.cameras[0], w, h);
       renderer.frame(
         {
           view: viewMatrix(pose), campos: pose.position, focal: [fy, fy], principal: [w / 2, h / 2],
@@ -369,7 +367,7 @@ async function main() {
         controls.update(dt);
         pose = controls.pose();
       }
-      const fy = canvas.height / (2 * Math.tan(fovY / 2));
+      const fy = fitFocal(manifest.cameras[0], canvas.width, canvas.height);
       renderer.frame(
         {
           view: viewMatrix(pose),
