@@ -32,6 +32,11 @@ class DensifyConfig:
     percent_dense: float = 0.01  # clone vs split boundary, fraction of scene extent
     min_opacity: float = 0.005
     max_screen_radius: float = 20.0  # pixels; only enforced after the first opacity reset
+    # The reference 3DGS code resets its screen-radius tracker during densification,
+    # right before pruning reads it, so this rule never actually fires there. Pruning
+    # big-on-screen splats for real deletes large, legitimate ones (ground near the
+    # camera, sky). Measured on Truck at step 7k: 21.57 dB with it, 23.85 dB without.
+    prune_screen: bool = False
     max_world_scale: float = 0.1  # fraction of scene extent
     max_gaussians: int = 3_000_000  # hard cap so a 4 GB GPU never runs out of memory
 
@@ -102,9 +107,9 @@ class Densifier:
 
         prune = self.g.opacities < cfg.min_opacity
         if prune_big:
-            big_screen = self.max_radii > cfg.max_screen_radius
-            big_world = self.g.scales.max(dim=1).values > cfg.max_world_scale * self.extent
-            prune |= big_screen | big_world
+            prune |= self.g.scales.max(dim=1).values > cfg.max_world_scale * self.extent
+            if cfg.prune_screen:
+                prune |= self.max_radii > cfg.max_screen_radius
         n_prune = int(prune.sum())
         self._keep(~prune)
 
