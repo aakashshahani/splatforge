@@ -126,6 +126,20 @@ button {
   display: block;
 }
 
+.hero-fallback,
+.ask-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hero-fallback[hidden],
+.ask-fallback[hidden] {
+  display: none;
+}
+
 .hero-progress {
   position: absolute;
   top: 0;
@@ -632,6 +646,29 @@ td .scene-set {
   font-size: 0.9375rem;
 }
 
+.fallback p {
+  margin: 0;
+  padding-right: 24px;
+}
+
+.fallback-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.fallback-close:hover {
+  color: var(--paper);
+}
+
 .fallback[hidden] {
   display: none;
 }
@@ -850,6 +887,13 @@ td .scene-set {
 
 .ask-chips button:hover {
   box-shadow: inset 0 0 0 1px rgb(233 236 234 / 0.45);
+}
+
+.ask-open {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 0.875rem;
+  color: rgb(233 236 234 / 0.85);
 }
 
 .ask-chips button[aria-pressed="true"] {

@@ -87,7 +87,16 @@ async function hero(data: StoryData) {
     });
     onScroll();
   } catch {
-    $<HTMLElement>(".fallback").hidden = false;
+    // no WebGPU: show the recorded flight instead of an empty stage
+    const img = $<HTMLImageElement>(".hero-fallback");
+    img.src = `${base}story/flythrough.webp`;
+    img.hidden = false;
+    $<HTMLElement>(".hero-progress").hidden = true;
+    $<HTMLElement>('.beat[data-beat="0"] .beat-body').textContent =
+      "It is a live 3D scene. Your browser can't run it, so this is a recording of one.";
+    const note = $<HTMLElement>(".fallback");
+    note.hidden = false;
+    note.querySelector(".fallback-close")!.addEventListener("click", () => (note.hidden = true));
   }
 }
 
@@ -96,7 +105,17 @@ async function hero(data: StoryData) {
 async function ask(data: StoryData) {
   const dir = `${base}scenes/${data.hero.scene}`;
   const manifest = await (await fetch(`${dir}/manifest.json`)).json();
-  if (!manifest.searchable || !("gpu" in navigator)) return;
+  if (!manifest.searchable) return;
+  if (!navigator.gpu) {
+    // no WebGPU: the section still makes its point with the recorded searches
+    $<HTMLElement>("#ask").hidden = false;
+    $<HTMLElement>(".ask-link").hidden = false;
+    const img = $<HTMLImageElement>(".ask-fallback");
+    img.src = `${base}story/search.webp`;
+    img.hidden = false;
+    $<HTMLElement>(".ask-overlay").hidden = true;
+    return;
+  }
   const section = $<HTMLElement>("#ask");
   section.hidden = false;
   $<HTMLElement>(".ask-link").hidden = false;
@@ -132,6 +151,8 @@ async function ask(data: StoryData) {
       return;
     }
     const s = order[i];
+    $<HTMLAnchorElement>(".ask-open").href =
+      `viewer.html?q=${encodeURIComponent(s.label)}#${data.hero.scene}`;
     const r = await player.highlight(s.embedding);
     if (r) {
       caption.textContent = `“${s.label}”: ${(r.coverage * 100).toFixed(1)}% of the scene's blobs match.`;

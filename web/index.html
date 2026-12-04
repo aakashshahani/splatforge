@@ -39,6 +39,7 @@
     <section class="hero" aria-label="Live 3D scene">
       <div class="hero-stage">
         <canvas id="hero-canvas" aria-hidden="true"></canvas>
+        <img class="hero-fallback" alt="A recorded flight around the Truck scene" hidden />
         <div class="hero-progress" aria-hidden="true"><span></span></div>
         <div class="hero-shade" aria-hidden="true"></div>
         <div class="hero-copy">
@@ -125,9 +126,11 @@
         <figure class="ask">
           <div class="ask-stage">
             <canvas id="ask-canvas" aria-label="Searchable 3D scene"></canvas>
+            <img class="ask-fallback" alt="A recording of words being searched in the Truck scene" hidden />
             <div class="ask-overlay">
               <p class="ask-caption" id="ask-caption" aria-live="polite"></p>
               <div class="ask-chips" role="group" aria-label="Words to search for"></div>
+              <a class="ask-open" href="viewer.html#truck">Open this in the 3D viewer</a>
             </div>
           </div>
         </figure>
@@ -234,7 +237,8 @@
     </footer>
 
     <div class="fallback" hidden>
-      <p>The live scene needs WebGPU (current Chrome or Edge, or Safari 26+). Everything else on this page still works.</p>
+      <button class="fallback-close" aria-label="Dismiss">×</button>
+      <p>Your browser doesn't support WebGPU yet, so you're seeing recordings of the live scenes. Open the page in current Chrome or Edge, or Safari 26+, to fly around yourself.</p>
     </div>
 
     <script type="module" src="/src/story.ts"></script>

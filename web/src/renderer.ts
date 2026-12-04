@@ -75,7 +75,7 @@ export class SplatRenderer {
   }
 
   static async create(canvas: HTMLCanvasElement): Promise<SplatRenderer> {
-    if (!("gpu" in navigator)) throw new Error("no-webgpu");
+    if (!navigator.gpu) throw new Error("no-webgpu");
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("no-adapter");
     const device = await adapter.requestDevice({

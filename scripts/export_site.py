@@ -154,6 +154,12 @@ def main():
     }
     (story / "data.json").write_text(json.dumps(data, indent=2))
 
+    # recorded clips double as the page's fallback for browsers without WebGPU
+    for clip in ("flythrough.webp", "search.webp"):
+        src = Path(args.assets or "assets") / clip
+        if src.exists():
+            shutil.copy(src, story / clip)
+
     if args.assets:
         assets = Path(args.assets)
         assets.mkdir(parents=True, exist_ok=True)
