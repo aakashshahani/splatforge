@@ -100,6 +100,12 @@ def main():
         compare.append({"name": stem, "photo": f"story/{args.hero}/cmp/{stem}_photo.jpg",
                         "render": f"story/{args.hero}/cmp/{stem}_render.jpg", "psnr": v["psnr"]})
 
+    cap = cfg.get("max_gaussians", 0)
+    peak = max(e["gaussians"] for rid in args.runs
+               for e in json.loads((outputs / rid / "log.json").read_text()))
+    cap_text = (f"with a cap of {cap / 1e6:.1f} million splats, which "
+                + ("was reached" if peak >= cap else "none of these scenes reached"))
+
     bench = json.loads((outputs / "bench.json").read_text())
     gpu = cfg.get("gpu") or bench.get("gpu", "GPU")
     hero_res = results[args.runs.index(args.hero)]
@@ -120,8 +126,7 @@ def main():
         "results": results,
         "results_note": (
             f"splatforge numbers: trained for 30,000 steps on an {gpu} with 4 GB of memory, "
-            "at the resolution the dataset ships with, capped at "
-            f"{cfg.get('max_gaussians', 0) / 1e6:.1f} million splats to fit in memory. Paper "
+            f"at the resolution the dataset ships with, {cap_text}. Paper "
             "numbers: the authors' per-scene results (Tables 7 and 8 of arXiv:2308.04079), "
             "trained on an NVIDIA A6000."
         ),

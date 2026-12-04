@@ -68,8 +68,13 @@ async function hero(data: StoryData) {
     beats.forEach((b, i) => b.classList.toggle("on", i === active));
     cue.style.opacity = progress > 0.05 ? "0" : "1";
   };
+  const masthead = $<HTMLElement>(".masthead");
+  const onScrollMast = () =>
+    masthead.classList.toggle("solid", section.getBoundingClientRect().bottom < 80);
   window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("scroll", onScrollMast, { passive: true });
   onScroll();
+  onScrollMast();
 
   let renderer: SplatRenderer;
   try {
@@ -271,8 +276,7 @@ function profileChart(data: StoryData) {
       (p) => `
       <div class="bar-row" tabindex="0" aria-label="${p.label}: ${p.ms.toFixed(0)} milliseconds per step">
         <span class="bar-label">${p.label}</span>
-        <span class="bar-track"><span class="bar" style="width:${(p.ms / max) * 100}%"></span></span>
-        <span class="bar-value">${p.ms.toFixed(0)} ms</span>
+        <span class="bar-track"><span class="bar" style="width:${(p.ms / max) * 100}%"></span><span class="bar-value">${p.ms.toFixed(0)} ms</span></span>
         <span class="bar-tip" role="tooltip">${p.detail}</span>
       </div>`,
     )

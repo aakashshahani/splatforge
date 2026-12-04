@@ -75,6 +75,8 @@ def main():
     ap.add_argument("--out", default="outputs/run")
     ap.add_argument("--downscale", type=float, default=2)
     ap.add_argument("--iters", type=int, default=30_000)
+    ap.add_argument("--stop-after", type=int, default=0,
+                    help="end early at this step, keeping the --iters schedule (for A/B runs)")
     ap.add_argument("--renderer", choices=["cuda", "ref"], default="cuda")
     ap.add_argument("--sh-every", type=int, default=1000, help="raise SH degree every N steps")
     ap.add_argument("--eval-every", type=int, default=5000)
@@ -126,7 +128,8 @@ def main():
     order: list[int] = []
     torch.cuda.reset_peak_memory_stats()
     t0 = time.time()
-    bar = tqdm(range(1, cfg.iters + 1), dynamic_ncols=True)
+    last_step = min(cfg.iters, cfg.stop_after) if cfg.stop_after else cfg.iters
+    bar = tqdm(range(1, last_step + 1), dynamic_ncols=True)
     for step in bar:
         for group in opt.param_groups:
             if group["name"] == "means":
@@ -159,7 +162,7 @@ def main():
                 o = render(g, view_cam, bg=bg)
             Image.fromarray(to_image(o["rgb"])).save(out_dir / "timelapse" / f"{step:06d}.jpg",
                                                      quality=92)
-        if step % cfg.eval_every == 0 or step == cfg.iters:
+        if step % cfg.eval_every == 0 or step == last_step:
             metrics = evaluate(g, scene.test_cameras, scene.test_images, device, bg, render)
             entry = {"step": step, "loss": loss.item(), "gaussians": len(g),
                      "seconds": time.time() - t0,

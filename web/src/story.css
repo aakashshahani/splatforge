@@ -63,6 +63,14 @@ button {
   gap: 24px;
   padding: 18px var(--gutter);
   background: linear-gradient(rgb(30 35 38 / 0.75), rgb(30 35 38 / 0));
+  transition: background-color 0.25s;
+}
+
+.masthead.solid {
+  background: var(--graphite-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 1px 0 var(--edge);
 }
 
 .masthead .brand {
@@ -651,26 +659,23 @@ td .scene-set {
 .bar-row {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr auto;
-  grid-template-areas:
-    "label label"
-    "track value";
-  align-items: center;
-  column-gap: 10px;
   row-gap: 6px;
   outline-offset: 4px;
   border-radius: 4px;
 }
 
 .bar-label {
-  grid-area: label;
   font-size: 0.875rem;
   color: rgb(233 236 234 / 0.8);
 }
 
+/* the bar and its value sit together, so the value reads at the bar's tip */
 .bar-track {
-  grid-area: track;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   height: 16px;
+  padding-right: 64px;
 }
 
 .bar {
@@ -682,7 +687,7 @@ td .scene-set {
 }
 
 .bar-value {
-  grid-area: value;
+  flex: none;
   font-size: 0.875rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
