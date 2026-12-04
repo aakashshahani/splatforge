@@ -12,6 +12,43 @@ so current Chrome or Edge, or Safari 26+)
 
 <sub>That's the WebGPU viewer rendering the trained scene, not the original video.</sub>
 
+## The short version, no background needed
+
+You walk around something taking a couple of hundred ordinary photos. This project turns
+those photos into a 3D scene you can fly through in your browser, from angles nobody
+actually photographed, and it still looks like a photo.
+
+It doesn't build the scene out of triangles the way a video game does. Think of a
+pointillist painting, except in 3D: the scene is about two million tiny, soft, see-through
+dots of color floating in space. Look at them from any direction and they blend into a
+picture.
+
+Nobody places those dots by hand. A program starts with a rough guess and then, tens of
+thousands of times, renders the dots from the exact spot where one of the photos was
+taken, compares that with the real photo, and moves, reshapes and recolors every dot a
+tiny bit to make them match better. Dots get split where there isn't enough detail and
+deleted where they aren't helping. After a couple of hours, the dots look right from
+every angle, including ones the program never had a photo of.
+
+On top of that, every dot also remembers *what* it is. Type "wheel" and the dots that make
+up the wheels light up, in 3D.
+
+**How do I know it works?** Some of the photos are kept hidden during training. At the end,
+the program renders those exact viewpoints and the renders get compared with the real
+photos. The table further down uses the same three scores as the original research paper,
+so the numbers line up directly:
+
+- **PSNR** measures how close the pixels are (higher is better; around 25 is a close
+  match, where the differences mostly show up as slight softness)
+- **SSIM** measures whether the structure and textures match (1.0 would be identical)
+- **LPIPS** is a "does this look different to a person" score (lower is better)
+
+**What makes it hard?** Doing all of that fast enough to be practical means writing code
+that runs directly on the graphics card, thousands of tiny calculations in parallel. Most
+people use the original authors' code or a library for that part. I wrote every piece
+myself, and made it fit on a laptop graphics card with 4 GB of memory when the research
+used one with 48 GB.
+
 ## Why I built this
 
 I wanted to actually understand 3D Gaussian Splatting
