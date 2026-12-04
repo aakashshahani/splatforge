@@ -234,56 +234,75 @@ render_backward_kernel(const int2* __restrict__ ranges, const int32_t* __restric
     }
     block.sync();
 
-    for (int j = 0; !done && j < min(BLOCK, todo); j++) {
+    // Every thread walks every entry so the warp stays converged; threads with nothing to
+    // add contribute zeros. Gradients for a splat are then summed across the warp with
+    // shuffles and written by one lane, instead of 32 lanes contending on the same atomics.
+    const int count = min(BLOCK, todo);
+    for (int j = 0; j < count; j++) {
       contributor--;
-      if (contributor >= last_contributor) continue;
+      bool active = !done && contributor < last_contributor;
 
       float2 d = {pf.x - s_xy[j].x, pf.y - s_xy[j].y};
       float4 co = s_conic_o[j];
       float power = -0.5f * (co.x * d.x * d.x + co.z * d.y * d.y) - co.y * d.x * d.y;
-      if (power > 0.0f) continue;
       float G = __expf(power);
       float raw = co.w * G;
       float alpha = fminf(ALPHA_MAX, raw);
-      if (alpha < ALPHA_MIN) continue;
+      active = active && power <= 0.0f && alpha >= ALPHA_MIN;
 
-      T = T / (1.0f - alpha);  // transmittance in front of this splat
+      // gradient slots: color r g b, depth, opacity, mean x y, conic a b c
+      float g[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+      if (active) {
+        T = T / (1.0f - alpha);  // transmittance in front of this splat
 
-      for (int c = 0; c < NC; c++) accC[c] = prev_alpha * prevC[c] + (1.0f - prev_alpha) * accC[c];
-      accA = prev_alpha + (1.0f - prev_alpha) * accA;
-      accD = prev_alpha * prevD + (1.0f - prev_alpha) * accD;
+        for (int c = 0; c < NC; c++) accC[c] = prev_alpha * prevC[c] + (1.0f - prev_alpha) * accC[c];
+        accA = prev_alpha + (1.0f - prev_alpha) * accA;
+        accD = prev_alpha * prevD + (1.0f - prev_alpha) * accD;
 
-      float4 cd = s_color_d[j];
-      float col[NC] = {cd.x, cd.y, cd.z};
-      float w = alpha * T;
-      int id = s_id[j];
+        float4 cd = s_color_d[j];
+        float col[NC] = {cd.x, cd.y, cd.z};
+        float w = alpha * T;
 
-      float dL_dalpha = 0.0f;
-      for (int c = 0; c < NC; c++) {
-        dL_dalpha += (col[c] - accC[c]) * gC[c];
-        atomicAdd(&d_colors[3 * id + c], w * gC[c]);
+        float dL_dalpha = 0.0f;
+        for (int c = 0; c < NC; c++) {
+          dL_dalpha += (col[c] - accC[c]) * gC[c];
+          g[c] = w * gC[c];
+        }
+        dL_dalpha += (1.0f - accA) * gA;
+        dL_dalpha += (cd.w - accD) * gD;
+        dL_dalpha *= T;
+        g[3] = w * gD;
+
+        prev_alpha = alpha;
+        for (int c = 0; c < NC; c++) prevC[c] = col[c];
+        prevD = cd.w;
+
+        // alpha = min(0.99, o * G): no gradient through the clamp
+        if (raw <= ALPHA_MAX) {
+          float dL_dpower = G * co.w * dL_dalpha;
+          g[4] = G * dL_dalpha;
+          // power = -0.5 (a dx^2 + c dy^2) - b dx dy, with d = pixel - mean
+          g[5] = dL_dpower * (co.x * d.x + co.y * d.y);
+          g[6] = dL_dpower * (co.z * d.y + co.y * d.x);
+          g[7] = -0.5f * d.x * d.x * dL_dpower;
+          g[8] = -d.x * d.y * dL_dpower;
+          g[9] = -0.5f * d.y * d.y * dL_dpower;
+        }
       }
-      dL_dalpha += (1.0f - accA) * gA;
-      dL_dalpha += (cd.w - accD) * gD;
-      dL_dalpha *= T;
-      atomicAdd(&d_depths[id], w * gD);
 
-      prev_alpha = alpha;
-      for (int c = 0; c < NC; c++) prevC[c] = col[c];
-      prevD = cd.w;
-
-      // alpha = min(0.99, o * G): no gradient through the clamp
-      if (raw > ALPHA_MAX) continue;
-      float dL_dG = co.w * dL_dalpha;
-      float dL_dpower = G * dL_dG;
-      atomicAdd(&d_opacities[id], G * dL_dalpha);
-
-      // power = -0.5 (a dx^2 + c dy^2) - b dx dy, with d = pixel - mean
-      atomicAdd(&d_xy[id].x, dL_dpower * (co.x * d.x + co.y * d.y));
-      atomicAdd(&d_xy[id].y, dL_dpower * (co.z * d.y + co.y * d.x));
-      atomicAdd(&d_conics[3 * id + 0], -0.5f * d.x * d.x * dL_dpower);
-      atomicAdd(&d_conics[3 * id + 1], -d.x * d.y * dL_dpower);
-      atomicAdd(&d_conics[3 * id + 2], -0.5f * d.y * d.y * dL_dpower);
+      if (!__any_sync(0xffffffffu, active)) continue;
+      for (int k = 0; k < 10; k++) {
+        for (int off = 16; off > 0; off >>= 1) g[k] += __shfl_down_sync(0xffffffffu, g[k], off);
+      }
+      if ((block.thread_rank() & 31) == 0) {
+        int id = s_id[j];
+        for (int c = 0; c < NC; c++) atomicAdd(&d_colors[3 * id + c], g[c]);
+        atomicAdd(&d_depths[id], g[3]);
+        atomicAdd(&d_opacities[id], g[4]);
+        atomicAdd(&d_xy[id].x, g[5]);
+        atomicAdd(&d_xy[id].y, g[6]);
+        for (int c = 0; c < 3; c++) atomicAdd(&d_conics[3 * id + c], g[7 + c]);
+      }
     }
   }
 }
