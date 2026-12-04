@@ -13,6 +13,7 @@ import argparse
 import gzip
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,9 @@ import torch
 
 from splatforge import colmap, webformat
 from splatforge.gaussians import Gaussians
+
+sys.path.insert(0, str(Path(__file__).parent))
+from export_site import PAPER  # noqa: E402
 
 CREDITS = {
     "tandt": "Scene photos: Tanks and Temples (Knapitsch et al., 2017), as preprocessed by "
@@ -94,6 +98,12 @@ def main():
         ["Training", f"{minutes:.0f} min", f"on a {gpu}"],
         ["Test PSNR", f"{final['psnr']:.2f} dB", f"on {n_test} held-out photos"],
         ["Test SSIM", f"{final['ssim']:.3f}"],
+    ]
+    if args.id in PAPER:
+        p = PAPER[args.id]
+        facts.append(["Original paper", f"{p['psnr']:.2f} dB, SSIM {p['ssim']:.3f}",
+                      "on an NVIDIA A6000"])
+    facts += [
         ["Download", f"{gz_mb:.1f} MB", f"from a {ply_mb:.0f} MB PLY"],
     ]
     if "lpips" in final:
