@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>splatforge: photoreal 3D from photos, built from scratch</title>
+    <meta
+      name="description"
+      content="A Gaussian splatting engine written from scratch: CUDA training kernels and a WebGPU renderer that runs photoreal 3D scenes in your browser."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,500;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='16' rx='13' ry='7' transform='rotate(-30 16 16)' fill='%23F2B134' opacity='.9'/%3E%3C/svg%3E" />
+  </head>
+  <body class="story">
+    <header class="masthead">
+      <a class="brand" href="./">splatforge</a>
+      <nav>
+        <a href="#learn">How it learns</a>
+        <a href="#inside">Inside</a>
+        <a href="#results">Results</a>
+        <a class="explore-link" href="viewer.html">Explore in 3D</a>
+      </nav>
+    </header>
+
+    <!-- Hero: a live scene that dissolves into its splats as you scroll -->
+    <section class="hero" aria-label="Live 3D scene">
+      <div class="hero-stage">
+        <canvas id="hero-canvas" aria-hidden="true"></canvas>
+        <div class="hero-shade" aria-hidden="true"></div>
+        <div class="hero-copy">
+          <p class="beat" data-beat="0">
+            <span class="beat-title">This is not a photo.</span>
+            <span class="beat-body">It is a live 3D scene, rendered in your browser right now.</span>
+          </p>
+          <p class="beat" data-beat="1">
+            <span class="beat-title">It is <span data-k="splats">two million</span> soft, colored blobs.</span>
+            <span class="beat-body">Each one has a position, a shape, a color that shifts with your viewpoint, and a transparency.</span>
+          </p>
+          <p class="beat" data-beat="2">
+            <span class="beat-title">A program placed every one of them</span>
+            <span class="beat-body">by studying <span data-k="photos">219</span> ordinary photos, until any new view of the blobs looks like a photo too.</span>
+          </p>
+        </div>
+        <p class="scroll-cue" aria-hidden="true">Scroll</p>
+      </div>
+    </section>
+
+    <main>
+      <section id="intro" class="prose">
+        <p class="lede">
+          splatforge is a 3D Gaussian Splatting engine written from scratch: the training loop,
+          the CUDA kernels it runs on, a compressed streaming format, and the WebGPU renderer
+          drawing the scene above. It trains on a laptop GPU with 4&nbsp;GB of memory.
+        </p>
+      </section>
+
+      <section id="learn" class="block">
+        <div class="block-head">
+          <h2>Watch it learn</h2>
+          <p>
+            Training starts from a sparse cloud of points recovered from the photos. Thousands of
+            times, it renders the scene from where a real photo was taken, measures the
+            difference, and nudges every blob to shrink it. Blobs split where detail is missing
+            and disappear where they do nothing.
+          </p>
+        </div>
+        <figure class="timelapse">
+          <div class="frame">
+            <img id="tl-image" alt="The scene during training" width="979" height="546" />
+          </div>
+          <div class="tl-controls">
+            <button class="tl-play" aria-label="Play">Play</button>
+            <input id="tl-slider" type="range" min="0" max="0" value="0" aria-label="Training step" />
+            <output id="tl-step" for="tl-slider">Step 1</output>
+          </div>
+          <figcaption id="tl-caption"></figcaption>
+        </figure>
+      </section>
+
+      <section id="compare" class="block">
+        <div class="block-head">
+          <h2>Real or rendered?</h2>
+          <p>
+            These viewpoints were held out: the model never trained on them. Drag the divider to
+            compare the real photo with what the renderer produces from the same camera.
+          </p>
+        </div>
+        <figure class="compare">
+          <div class="compare-frame" id="compare-frame">
+            <img id="cmp-render" alt="Rendered view" />
+            <div class="cmp-photo-clip" id="cmp-clip"><img id="cmp-photo" alt="Real photo" /></div>
+            <div class="cmp-handle" id="cmp-handle" role="slider" tabindex="0" aria-label="Divider position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+            <span class="cmp-label left">Photo</span>
+            <span class="cmp-label right">Rendered</span>
+          </div>
+          <div class="cmp-picker" id="cmp-picker" aria-label="Choose a view"></div>
+          <figcaption id="cmp-caption"></figcaption>
+        </figure>
+      </section>
+
+      <section id="inside" class="block">
+        <div class="block-head">
+          <h2>What happens inside</h2>
+          <p>From a folder of photos to a scene you can fly through, in five steps.</p>
+        </div>
+        <ol class="pipeline">
+          <li>
+            <h3>Recover the cameras</h3>
+            <p>Structure-from-motion works out where each photo was taken and a sparse set of 3D points. splatforge reads its output with its own parser.</p>
+          </li>
+          <li>
+            <h3>Render, compare, nudge</h3>
+            <p>Hand-written CUDA kernels draw the blobs tile by tile, then run the same computation backwards to get a gradient for every blob parameter.</p>
+          </li>
+          <li>
+            <h3>Grow and prune</h3>
+            <p>Where the error stays high, blobs are cloned or split; nearly invisible ones are removed. The optimizer state follows every change.</p>
+          </li>
+          <li>
+            <h3>Compress</h3>
+            <p>Positions, shapes and colors are quantized per chunk and the view-dependent color terms share a learned codebook, about <span data-k="compression">12</span> times smaller than the raw file.</p>
+          </li>
+          <li>
+            <h3>Stream and draw</h3>
+            <p>The browser decodes, projects and depth-sorts every blob on the GPU each frame, then blends them back to front.</p>
+          </li>
+        </ol>
+
+        <div class="deep">
+          <article>
+            <h3>A renderer you can differentiate</h3>
+            <p>
+              The forward kernel splits the screen into 16×16 tiles, sorts every blob that
+              touches a tile by depth with a GPU radix sort, and blends front to back. The
+              backward kernel walks each pixel's list in reverse, rebuilding transparency by
+              division so nothing per-blob-per-pixel has to be stored. It matches a slow
+              reference renderer to about one part in a million, gradients included.
+            </p>
+          </article>
+          <article>
+            <h3>Making a training step fast</h3>
+            <p id="profile-text">
+              The first version spent most of its time in hundreds of tiny GPU launches. Fusing
+              projection, 3D shape and color into one kernel with a hand-derived backward pass
+              changed that.
+            </p>
+            <figure class="chart" id="profile-chart"></figure>
+          </article>
+          <article>
+            <h3>Sorting two million blobs every frame</h3>
+            <p>
+              The browser has no GPU sort built in, so the viewer carries its own: a radix sort
+              in WGSL that ranks keys inside each workgroup with bitmasks and popcounts. It is
+              tested for order, stability and correctness on up to a million keys.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="results" class="block">
+        <div class="block-head">
+          <h2>How it measures up</h2>
+          <p id="results-intro">
+            Scored on held-out photos with the same protocol as the original paper, every eighth
+            photo of each scene. Higher PSNR and SSIM are better; lower LPIPS is better.
+          </p>
+        </div>
+        <div class="table-wrap">
+          <table id="results-table"></table>
+        </div>
+        <p class="note" id="results-note"></p>
+      </section>
+
+      <section class="cta">
+        <h2>Fly through it yourself</h2>
+        <p>Every scene, with view modes that show the blobs, their centers and their depth.</p>
+        <a class="button" href="viewer.html">Open the viewer</a>
+      </section>
+    </main>
+
+    <footer class="colophon">
+      <p>
+        Built by <a href="https://aakashshahani.vercel.app">Aakash Shahani</a>.
+        Source on <a href="https://github.com/aakashshahani/splatforge">GitHub</a>.
+      </p>
+      <p class="fine">
+        Method: Kerbl, Kopanas, Leimkühler and Drettakis, “3D Gaussian Splatting for Real-Time
+        Radiance Field Rendering,” SIGGRAPH 2023. Scene photos: Tanks and Temples (Knapitsch et
+        al., 2017) and Deep Blending (Hedman et al., 2018), as preprocessed by the 3DGS authors.
+      </p>
+    </footer>
+
+    <div class="fallback" hidden>
+      <p>The live scene needs WebGPU (current Chrome or Edge, or Safari 26+). Everything else on this page still works.</p>
+    </div>
+
+    <script type="module" src="/src/story.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,331 @@
+import "./story.css";
+import { cameraCenter, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
+import { loadScene } from "./loader";
+import { SplatRenderer } from "./renderer";
+
+// Everything numeric on this page comes from story/data.json, written by
+// scripts/export_site.py from real training runs.
+interface StoryData {
+  gpu: string;
+  hero: { scene: string; photos: number; splats: number };
+  compression: number;
+  timelapse: { frames: { step: number; src: string }[]; caption: string };
+  compare: { name: string; photo: string; render: string; psnr: number }[];
+  profile: { label: string; ms: number; detail: string }[];
+  profile_note: string;
+  results: {
+    scene: string;
+    dataset: string;
+    psnr: number;
+    ssim: number;
+    lpips: number;
+    paper_psnr: number;
+    paper_ssim: number;
+    minutes: number;
+    splats: number;
+    mb: number;
+  }[];
+  results_note: string;
+}
+
+interface Manifest {
+  file: string;
+  splats: number;
+  sh_degree: number;
+  near: number;
+  far: number;
+  depth_range: [number, number];
+  cameras: CaptureCamera[];
+}
+
+const $ = <T extends Element>(sel: string) => document.querySelector(sel) as T;
+const base = import.meta.env.BASE_URL;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const BACKGROUND: [number, number, number] = [30 / 255, 35 / 255, 38 / 255];
+
+const words = (n: number) =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)} million` : `${Math.round(n / 1e3).toLocaleString()} thousand`;
+
+function fill(key: string, text: string) {
+  for (const el of document.querySelectorAll(`[data-k='${key}']`)) el.textContent = text;
+}
+
+// ---------------------------------------------------------------- hero
+
+async function hero(data: StoryData) {
+  const canvas = $<HTMLCanvasElement>("#hero-canvas");
+  const section = $<HTMLElement>(".hero");
+  const beats = [...document.querySelectorAll<HTMLElement>(".beat")];
+  const cue = $<HTMLElement>(".scroll-cue");
+
+  // beats follow scroll even if WebGPU is missing
+  let progress = 0;
+  const onScroll = () => {
+    const r = section.getBoundingClientRect();
+    const travel = section.offsetHeight - window.innerHeight;
+    progress = Math.min(1, Math.max(0, -r.top / Math.max(1, travel)));
+    const active = progress < 0.26 ? 0 : progress < 0.6 ? 1 : 2;
+    beats.forEach((b, i) => b.classList.toggle("on", i === active));
+    cue.style.opacity = progress > 0.05 ? "0" : "1";
+  };
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  let renderer: SplatRenderer;
+  try {
+    renderer = await SplatRenderer.create(canvas);
+  } catch {
+    $<HTMLElement>(".fallback").hidden = false;
+    return;
+  }
+
+  const id = data.hero.scene;
+  const m: Manifest = await (await fetch(`${base}scenes/${id}/manifest.json`)).json();
+  const tour = new Tour(m.cameras);
+  const cam0 = m.cameras[0];
+  const fovY = 2 * Math.atan(cam0.height / (2 * cam0.fy));
+  const still: Pose = { position: cameraCenter(cam0) as Vec3, R: cam0.R };
+  const start = performance.now();
+
+  loadScene(`${base}scenes/${id}/${m.file}`, {
+    onHeader: (h) => renderer.allocate(h),
+    onChunks: (first, headers, words) =>
+      renderer.upload(first, headers, words, (performance.now() - start) / 1000),
+    onProgress: () => {},
+  }).catch((e) => console.error(e));
+
+  // only draw while the hero is on screen
+  let visible = true;
+  new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(section);
+
+  // scroll -> splat size: whole, then shrinking to reveal the blobs, then whole again
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  let dist = 0;
+  let last = performance.now();
+  const frame = (now: number) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    if (visible) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.round(canvas.clientWidth * dpr);
+      const h = Math.round(canvas.clientHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      if (!reducedMotion) dist += dt * (tour.length / 90);
+      const pose = reducedMotion ? still : tour.at(dist);
+      const shrink = smooth(0.18, 0.5, progress) * (1 - smooth(0.72, 0.95, progress));
+      const fy = h / (2 * Math.tan(fovY / 2));
+      renderer.frame(
+        {
+          view: viewMatrix(pose),
+          campos: pose.position,
+          focal: [fy, fy],
+          principal: [w / 2, h / 2],
+          viewport: [w, h],
+          shDegree: m.sh_degree,
+          mode: 0,
+          time: (now - start) / 1000,
+          near: m.near,
+          far: m.far,
+          splatScale: 1 - 0.86 * shrink,
+          depthRange: m.depth_range,
+        },
+        BACKGROUND,
+      );
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+// ----------------------------------------------------------- timelapse
+
+function timelapse(data: StoryData) {
+  const frames = data.timelapse.frames;
+  const img = $<HTMLImageElement>("#tl-image");
+  const slider = $<HTMLInputElement>("#tl-slider");
+  const out = $<HTMLOutputElement>("#tl-step");
+  const play = $<HTMLButtonElement>(".tl-play");
+  $<HTMLElement>("#tl-caption").textContent = data.timelapse.caption;
+  slider.max = String(frames.length - 1);
+
+  // warm the cache so scrubbing is instant
+  const cache = frames.map((f) => {
+    const im = new Image();
+    im.decoding = "async";
+    im.src = `${base}${f.src}`;
+    return im;
+  });
+
+  const show = (i: number) => {
+    img.src = cache[i].src;
+    slider.value = String(i);
+    out.textContent = `Step ${frames[i].step.toLocaleString()}`;
+  };
+  slider.addEventListener("input", () => {
+    stop();
+    show(Number(slider.value));
+  });
+
+  let timer = 0;
+  const stop = () => {
+    clearInterval(timer);
+    timer = 0;
+    play.textContent = "Play";
+    play.setAttribute("aria-label", "Play");
+  };
+  play.addEventListener("click", () => {
+    if (timer) return stop();
+    let i = Number(slider.value);
+    if (i >= frames.length - 1) i = 0;
+    play.textContent = "Pause";
+    play.setAttribute("aria-label", "Pause");
+    timer = window.setInterval(() => {
+      show(i);
+      if (++i >= frames.length) stop();
+    }, 70);
+  });
+  show(0);
+
+  // start playing once, the first time it scrolls into view
+  if (!reducedMotion) {
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) {
+        io.disconnect();
+        play.click();
+      }
+    }, { threshold: 0.6 });
+    io.observe(img);
+  }
+}
+
+// ------------------------------------------------------------- compare
+
+function compare(data: StoryData) {
+  const frame = $<HTMLElement>("#compare-frame");
+  const clip = $<HTMLElement>("#cmp-clip");
+  const handle = $<HTMLElement>("#cmp-handle");
+  const photo = $<HTMLImageElement>("#cmp-photo");
+  const render = $<HTMLImageElement>("#cmp-render");
+  const picker = $<HTMLElement>("#cmp-picker");
+  const caption = $<HTMLElement>("#cmp-caption");
+
+  const setSplit = (pct: number) => {
+    pct = Math.min(100, Math.max(0, pct));
+    clip.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+    handle.style.left = `${pct}%`;
+    handle.setAttribute("aria-valuenow", String(Math.round(pct)));
+  };
+  let split = 50;
+  setSplit(split);
+
+  const fromEvent = (e: PointerEvent) => {
+    const r = frame.getBoundingClientRect();
+    split = ((e.clientX - r.left) / r.width) * 100;
+    setSplit(split);
+  };
+  frame.addEventListener("pointerdown", (e) => {
+    frame.setPointerCapture(e.pointerId);
+    fromEvent(e);
+  });
+  frame.addEventListener("pointermove", (e) => e.buttons && fromEvent(e));
+  handle.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 10 : 2;
+    if (e.key === "ArrowLeft") setSplit((split -= step));
+    if (e.key === "ArrowRight") setSplit((split += step));
+  });
+
+  const select = (i: number) => {
+    const v = data.compare[i];
+    photo.src = `${base}${v.photo}`;
+    render.src = `${base}${v.render}`;
+    caption.textContent = `Held-out view ${v.name}: ${v.psnr.toFixed(1)} dB PSNR between photo and render.`;
+    picker.querySelectorAll("button").forEach((b, j) => b.setAttribute("aria-pressed", String(i === j)));
+  };
+  data.compare.forEach((v, i) => {
+    const b = document.createElement("button");
+    b.setAttribute("aria-label", `View ${v.name}`);
+    const t = document.createElement("img");
+    t.src = `${base}${v.render}`;
+    t.alt = "";
+    t.loading = "lazy";
+    b.append(t);
+    b.addEventListener("click", () => select(i));
+    picker.append(b);
+  });
+  select(0);
+}
+
+// ---------------------------------------------------- profile chart
+
+function profileChart(data: StoryData) {
+  const host = $<HTMLElement>("#profile-chart");
+  const max = Math.max(...data.profile.map((p) => p.ms));
+  const rows = data.profile
+    .map(
+      (p) => `
+      <div class="bar-row" tabindex="0" aria-label="${p.label}: ${p.ms.toFixed(0)} milliseconds per step">
+        <span class="bar-label">${p.label}</span>
+        <span class="bar-track"><span class="bar" style="width:${(p.ms / max) * 100}%"></span></span>
+        <span class="bar-value">${p.ms.toFixed(0)} ms</span>
+        <span class="bar-tip" role="tooltip">${p.detail}</span>
+      </div>`,
+    )
+    .join("");
+  host.innerHTML = `
+    <div class="bars">${rows}</div>
+    <figcaption>${data.profile_note}</figcaption>
+    <table class="sr-only"><caption>Training step time</caption>
+      <tr><th>Version</th><th>ms per step</th></tr>
+      ${data.profile.map((p) => `<tr><td>${p.label}</td><td>${p.ms.toFixed(1)}</td></tr>`).join("")}
+    </table>`;
+}
+
+// ------------------------------------------------------------- results
+
+function results(data: StoryData) {
+  const t = $<HTMLTableElement>("#results-table");
+  const f2 = (x: number) => x.toFixed(2);
+  const f3 = (x: number) => x.toFixed(3);
+  t.innerHTML = `
+    <thead>
+      <tr class="group"><th></th><th colspan="3">splatforge</th><th colspan="2">Original paper</th><th colspan="3"></th></tr>
+      <tr><th scope="col">Scene</th><th scope="col">PSNR</th><th scope="col">SSIM</th><th scope="col">LPIPS</th>
+        <th scope="col">PSNR</th><th scope="col">SSIM</th>
+        <th scope="col">Training</th><th scope="col">Splats</th><th scope="col">Download</th></tr>
+    </thead>
+    <tbody>
+      ${data.results
+        .map(
+          (r) => `<tr>
+        <td>${r.scene}<span class="scene-set">${r.dataset}</span></td>
+        <td>${f2(r.psnr)}</td><td>${f3(r.ssim)}</td><td>${f3(r.lpips)}</td>
+        <td class="paper">${f2(r.paper_psnr)}</td><td class="paper">${f3(r.paper_ssim)}</td>
+        <td>${Math.round(r.minutes)} min</td><td>${(r.splats / 1e6).toFixed(2)}M</td><td>${r.mb.toFixed(1)} MB</td>
+      </tr>`,
+        )
+        .join("")}
+    </tbody>`;
+  $<HTMLElement>("#results-note").textContent = data.results_note;
+}
+
+// ---------------------------------------------------------------- main
+
+async function main() {
+  const data: StoryData = await (await fetch(`${base}story/data.json`)).json();
+  fill("splats", words(data.hero.splats));
+  fill("photos", String(data.hero.photos));
+  fill("compression", String(Math.round(data.compression)));
+  hero(data);
+  timelapse(data);
+  compare(data);
+  profileChart(data);
+  results(data);
+}
+
+main();
