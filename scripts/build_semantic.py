@@ -46,8 +46,9 @@ def main():
     ap.add_argument("--codebook", type=int, default=4096)
     ap.add_argument("--max-views", type=int, default=0)
     ap.add_argument("--pca-views", type=int, default=24)
-    ap.add_argument("--masks", action="store_true",
-                    help="sharpen features with Segment Anything object masks")
+    ap.add_argument("--no-masks", dest="masks", action="store_false",
+                    help="skip Segment Anything masks (blurrier, about 2x faster)")
+    ap.add_argument("--down", type=int, default=4, help="feature map cell size in pixels")
     args = ap.parse_args()
 
     run = Path(args.run)
@@ -63,9 +64,10 @@ def main():
     segmenter = semantic.Segmenter() if args.masks else None
 
     def features(img):
-        f = semantic.dense_features(img, clip)
+        f = semantic.dense_features(img, clip, down=args.down)
         if segmenter is not None:
-            masked, covered = semantic.mask_features(img, segmenter.masks(img), clip)
+            masked, covered = semantic.mask_features(img, segmenter.masks(img), clip,
+                                                     down=args.down)
             f = semantic.combine(f, masked, covered)
         return f
 
@@ -92,7 +94,7 @@ def main():
     torch.cuda.empty_cache()
 
     g = Gaussians.load_ply(run / "point_cloud.ply").cuda()
-    feat, weight = semantic.lift(g, [c for c in cams], [m.cuda() for m in maps], cuda._load())
+    feat, weight = semantic.lift(g, list(cams), maps, cuda._load())  # maps move to GPU one by one
     seen = weight > 0.05
     print(f"lifted onto {int(seen.sum()):,} of {len(g):,} splats ({time.time() - t0:.0f}s)")
 
