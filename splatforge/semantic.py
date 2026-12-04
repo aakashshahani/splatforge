@@ -28,11 +28,11 @@ CANONICAL_NEGATIVES = ["object", "things", "stuff", "texture"]
 
 
 class Clip:
-    def __init__(self, device="cuda", dtype=torch.float16):
+    def __init__(self, device="cuda", dtype=torch.float32):  # fp16 is slower on GTX 16-series
         from transformers import CLIPModel, CLIPTokenizer
 
         self.device, self.dtype = device, dtype
-        self.model = CLIPModel.from_pretrained(MODEL_ID, torch_dtype=dtype).to(device).eval()
+        self.model = CLIPModel.from_pretrained(MODEL_ID, dtype=dtype).to(device).eval()
         self.tokenizer = CLIPTokenizer.from_pretrained(MODEL_ID)
         self.mean = torch.tensor(CLIP_MEAN, device=device).view(1, 3, 1, 1)
         self.std = torch.tensor(CLIP_STD, device=device).view(1, 3, 1, 1)
