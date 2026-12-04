@@ -1,0 +1,17 @@
+:root {
+  --graphite: #1e2326;
+  --graphite-glass: rgb(30 35 38 / 0.7);
+  --paper: #e9ecea;
+  --amber: #f2b134;
+  --steel: #6f8fa6;
+  --muted: #8a9094;
+  --edge: rgb(233 236 234 / 0.1);
+
+  --step--1: 0.8125rem;
+  --step-0: 0.9375rem;
+  --step-1: 1.0625rem;
+  --step-3: 1.75rem;
+
+  --gutter: clamp(16px, 2.4vw, 28px);
+  color-scheme: dark;
+}
