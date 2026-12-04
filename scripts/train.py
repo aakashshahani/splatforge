@@ -181,7 +181,9 @@ def main():
                 tqdm.write(f"step {step}: {info}")
 
     (out_dir / "log.json").write_text(json.dumps(log, indent=2))
-    (out_dir / "config.json").write_text(json.dumps(vars(cfg), indent=2))
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+    meta = {**vars(cfg), "gpu": gpu}
+    (out_dir / "config.json").write_text(json.dumps(meta, indent=2))
     g.save_ply(out_dir / "point_cloud.ply")
     print(f"done in {time.time() - t0:.0f}s: {log[-1]}")
 
