@@ -19,6 +19,7 @@ export interface FrameParams {
   near: number;
   far: number;
   splatScale: number;
+  depthRange: [number, number];
 }
 
 /** GPU-driven splat renderer: preprocess -> radix sort -> instanced draw, every frame. */
@@ -229,6 +230,7 @@ export class SplatRenderer {
     f[29] = p.near;
     f[30] = p.far;
     f[31] = p.splatScale;
+    f.set(p.depthRange, 32);
     d.queue.writeBuffer(this.uniforms, 0, this.uniformData);
 
     const enc = d.createCommandEncoder();

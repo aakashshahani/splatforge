@@ -17,6 +17,7 @@ interface Manifest {
   near: number;
   far: number;
   scale: number;
+  depth_range: [number, number];
   cameras: CaptureCamera[];
   facts: [string, string, string?][];
   credit: string;
@@ -243,6 +244,7 @@ async function main() {
           near: manifest.near,
           far: manifest.far,
           splatScale: 1,
+          depthRange: manifest.depth_range,
         },
         BACKGROUND,
       );

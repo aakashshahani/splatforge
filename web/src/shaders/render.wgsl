@@ -15,6 +15,7 @@ struct Uniforms {
   near: f32,
   far: f32,
   splat_scale: f32,
+  depth_range: vec2f,     // colormap range for the depth view
 };
 
 struct Splat2D {

@@ -78,9 +78,15 @@ def main():
     scale = max(rig, float(np.percentile(d, 50)))
     far = float(np.percentile(d, 99.5) + rig) * 1.5
 
+    # depth view colormap range: what the first capture camera actually sees
+    first = sorted(images.values(), key=lambda im: im.name)[0]
+    z = (means @ first.rotation().T + first.tvec)[:, 2]
+    z = z[z > 0.2]
+    depth_range = [round(float(np.percentile(z, 5)), 3), round(float(np.percentile(z, 95)), 3)]
+
     minutes = final["seconds"] / 60
     n_test = (len(images) - 1) // 8 + 1
-    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "GPU"
+    gpu = cfg.get("gpu") or (torch.cuda.get_device_name(0) if torch.cuda.is_available() else "GPU")
     facts = [
         ["Splats", f"{info['splats']:,}"],
         ["Training", f"{minutes:.0f} min", f"on a {gpu}"],
@@ -100,6 +106,7 @@ def main():
         "near": 0.2,
         "far": round(far, 3),
         "scale": round(scale, 4),
+        "depth_range": depth_range,
         "cameras": cam_list,
         "facts": facts,
         "credit": CREDITS.get(scene_dir.parent.name, ""),

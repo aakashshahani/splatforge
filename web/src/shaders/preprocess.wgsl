@@ -15,6 +15,7 @@ struct Uniforms {
   near: f32,
   far: f32,
   splat_scale: f32,
+  depth_range: vec2f,     // colormap range for the depth view
 };
 
 struct Splat2D {
@@ -194,8 +195,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     axis2 = vec2f(0.0, 1.6);
   }
   if (U.mode == 3u) {
-    let t = (log(p.z) - log(U.near)) / (log(U.far) - log(U.near));
-    color = turbo(1.0 - pow(t, 0.6));
+    let dt = (log(p.z) - log(U.depth_range.x)) / (log(U.depth_range.y) - log(U.depth_range.x));
+    color = turbo(1.0 - clamp(dt, 0.0, 1.0));
   }
 
   let slot = atomicAdd(&info.count, 1u);
