@@ -52,47 +52,40 @@ class Clip:
         return F.normalize(e, dim=-1)
 
 
-def crop_boxes(h: int, w: int, size: int, stride: int) -> list[tuple[int, int]]:
-    """Top-left corners of size x size crops covering an h x w image, edges included."""
-    def starts(n):
-        if n <= size:
-            return [0]
-        s = list(range(0, n - size + 1, stride))
-        if s[-1] != n - size:
-            s.append(n - size)
-        return s
-    return [(y, x) for y in starts(h) for x in starts(w)]
-
-
 @torch.no_grad()
-def dense_features(image: torch.Tensor, clip: Clip, scales=(0.15, 0.3, 0.5),
-                   down: int = 8, batch: int = 64) -> torch.Tensor:
-    """image: (H, W, 3) uint8 -> (H/down, W/down, 512) unit CLIP features."""
+def dense_features(image: torch.Tensor, clip, scales=(0.15, 0.3, 0.5), down: int = 8,
+                   batch: int = 64) -> torch.Tensor:
+    """image: (H, W, 3) uint8 -> (ceil(H/down), ceil(W/down), 512) unit CLIP features.
+
+    Per scale, crops sit on a regular half-overlapping grid (the image is edge-padded so
+    the grid covers it), are embedded in batches, and are splatted back onto a low-res
+    map with a Gaussian bump using a single fold, so crop centers count the most.
+    """
     H, W = image.shape[:2]
-    x = image.to(clip.device).permute(2, 0, 1).float()[None] / 255
+    dev = clip.device
+    x = image.to(dev).permute(2, 0, 1).float()[None] / 255
     h, w = math.ceil(H / down), math.ceil(W / down)
-    out = torch.zeros(h, w, 512, device=clip.device)
+    out = torch.zeros(512, h, w, device=dev)
     for scale in scales:
-        size = max(32, round(scale * H))
-        boxes = crop_boxes(H, W, size, max(1, size // 2))
-        acc = torch.zeros(h, w, 512, device=clip.device)
-        wsum = torch.zeros(h, w, 1, device=clip.device)
-        # Gaussian weight over a crop, in low-res cells, so crop centers count most
-        cs = max(1, size // down)
-        g = torch.linspace(-1, 1, cs, device=clip.device)
-        bump = torch.exp(-2 * (g[:, None] ** 2 + g[None, :] ** 2))[..., None]
-        for i in range(0, len(boxes), batch):
-            chunk = boxes[i : i + batch]
-            crops = torch.cat([x[:, :, y : y + size, xx : xx + size] for y, xx in chunk])
-            emb = clip.images(crops)
-            for (y, xx), e in zip(chunk, emb):
-                y0, x0 = y // down, xx // down
-                y1, x1 = min(h, y0 + cs), min(w, x0 + cs)
-                b = bump[: y1 - y0, : x1 - x0]
-                acc[y0:y1, x0:x1] += b * e
-                wsum[y0:y1, x0:x1] += b
-        out += F.normalize(acc / wsum.clamp_min(1e-6), dim=-1)
-    return F.normalize(out, dim=-1)
+        size = max(2 * down, round(scale * H / (2 * down)) * 2 * down)  # even multiple of down
+        stride = size // 2
+        ph = size + stride * max(0, math.ceil((H - size) / stride))
+        pw = size + stride * max(0, math.ceil((W - size) / stride))
+        xp = F.pad(x, (0, pw - W, 0, ph - H), mode="replicate")
+        crops = xp.unfold(2, size, stride).unfold(3, size, stride)  # 1,3,ny,nx,S,S
+        ny, nx = crops.shape[2], crops.shape[3]
+        crops = crops.permute(0, 2, 3, 1, 4, 5).reshape(ny * nx, 3, size, size)
+        emb = torch.cat([clip.images(crops[i : i + batch]) for i in range(0, len(crops), batch)])
+
+        cs, ts = size // down, stride // down
+        g = torch.linspace(-1, 1, cs, device=dev)
+        bump = torch.exp(-2 * (g[:, None] ** 2 + g[None, :] ** 2)).reshape(1, cs * cs, 1)
+        cols = (emb.T[:, None, :] * bump).reshape(512 * cs * cs, ny * nx)
+        size_lo = (ph // down, pw // down)
+        acc = F.fold(cols[None], size_lo, kernel_size=cs, stride=ts)[0]
+        wsum = F.fold(bump.expand(1, cs * cs, ny * nx), size_lo, kernel_size=cs, stride=ts)[0]
+        out += F.normalize(acc[:, :h, :w] / wsum[:, :h, :w].clamp_min(1e-6), dim=0)
+    return F.normalize(out, dim=0).permute(1, 2, 0)
 
 
 def fit_pca(samples: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
