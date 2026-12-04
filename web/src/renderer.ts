@@ -79,6 +79,8 @@ export class SplatRenderer {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("no-adapter");
     const device = await adapter.requestDevice({
+      // ask for the adapter's real buffer limits: the defaults (128 MB bindings) cap a
+      // scene at about four million splats, and some laptops allow far more
       requiredLimits: {
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
         maxBufferSize: adapter.limits.maxBufferSize,
@@ -126,6 +128,7 @@ export class SplatRenderer {
     this.sums = buf(1024 * 4);
     this.info = buf(16, storage | GPUBufferUsage.COPY_SRC);
     this.indirect = buf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
+    // keys are 16-bit log depths, so two 8-bit radix passes are enough
     this.passParams = [0, 8].map((shift) => {
       const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       d.queue.writeBuffer(b, 0, new Uint32Array([shift, 0, 0, 0]));
@@ -159,6 +162,9 @@ export class SplatRenderer {
       ]),
     );
     // bindings each entry point uses (auto layouts only contain those)
+    // "auto" layouts only contain the bindings an entry point actually touches, so every
+    // bind group has to list exactly those (getting this wrong fails validation silently
+    // until the first dispatch; it bit me once with the histogram pass)
     const uses: Record<string, number[]> = {
       setup: [0, 7],
       histogram: [0, 1, 5],
@@ -293,6 +299,7 @@ export class SplatRenderer {
     const d = this.device;
     const f = new Float32Array(this.uniformData);
     const u = new Uint32Array(this.uniformData);
+    // offsets follow the WGSL Uniforms struct (vec3 + u32 pack into one 16-byte slot)
     f.set(p.view, 0);
     f.set(p.campos, 16);
     u[19] = this.loaded;
@@ -313,6 +320,9 @@ export class SplatRenderer {
     d.queue.writeBuffer(this.uniforms, 0, this.uniformData);
 
     const enc = d.createCommandEncoder();
+    // The visible count only exists on the GPU (preprocess appends with an atomic), so the
+    // sort and the draw are sized by indirect dispatch instead of a CPU readback, which
+    // would stall every frame.
     if (this.info) enc.clearBuffer(this.info);
     if (this.loaded > 0) {
       const pass = enc.beginComputePass();

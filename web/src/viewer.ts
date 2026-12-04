@@ -1,3 +1,9 @@
+// The full-screen viewer (viewer.html). Loads one scene at a time, flies the capture
+// path until you touch anything, and layers the view modes, text search and camera
+// frustums on top of the same renderer the story page uses.
+//
+// URL: viewer.html#truck opens a scene, ?q=wheel also runs a search once it's ready,
+// ?selftest runs the GPU sort tests, ?record hands control to scripts/record.mjs.
 import "./style.css";
 import { cameraCenter, Controls, fitFocal, frustumLines, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
 import { AdaptiveResolution } from "./adaptive";
@@ -66,6 +72,7 @@ async function main() {
     showFallback((e as Error).message);
     return;
   }
+  // only switch the panels to frosted glass once we know there's a scene behind them
   for (const el of document.querySelectorAll(".scenes, .modes, .actions button, .about")) {
     el.classList.add("glass");
   }
@@ -122,6 +129,9 @@ async function main() {
   let start = performance.now();
   let currentId = "";
 
+  // The tour flies the original capture path, so the first thing people see is a view the
+  // model was trained near (it looks its best there). Any input hands control over,
+  // starting from wherever the tour happened to be rather than jumping back.
   const stopTour = () => {
     if (!touring || !tour || !controls) return;
     touring = false;
@@ -141,6 +151,8 @@ async function main() {
       camsMix = 0;
       $<HTMLButtonElement>(".cams").setAttribute("aria-pressed", "false");
     }
+    // switching scenes mid-download: drop the old stream instead of letting it keep
+    // writing chunks into buffers that now belong to the new scene
     abort?.abort();
     abort = new AbortController();
     for (const b of nav.querySelectorAll<HTMLButtonElement>("button")) {
@@ -173,6 +185,8 @@ async function main() {
         `${base}scenes/${id}/${m.file}`,
         {
           onHeader: (h) => {
+            // buffer sizes come from the header, so this is the earliest point we can
+            // allocate; search setup waits for it too because it binds into those buffers
             renderer.destroy();
             renderer.allocate(h);
             showSearch(m, id);
@@ -229,6 +243,8 @@ async function main() {
   let searchTarget = 0; // 0 or 1, eased toward every frame
   let searchMix = 0;
   let searchThreshold = 0.55;
+  // bumped on every new query or clear, so a slow model download for an old query
+  // can't paint its result over a newer one
   let searchToken = 0;
 
   const setChipPressed = (label: string | null) => {
@@ -278,6 +294,7 @@ async function main() {
     e.preventDefault();
     const text = searchInput.value.trim();
     if (!text) return clearSearch();
+    // typed text that matches a suggestion skips the 60 MB text model entirely
     const chip = search?.suggestions.find((c) => c.label.toLowerCase() === text.toLowerCase());
     if (chip) return void runQuery(chip.label, async () => chip.embedding);
     runQuery(text, async () => {
@@ -317,6 +334,13 @@ async function main() {
         runQuery(c.label, async () => c.embedding);
       });
       chipsEl.append(b);
+    }
+    // ?q=word: arrive with a search already showing (the story page links here this way)
+    const q = new URLSearchParams(location.search).get("q");
+    const chip = q && s.suggestions.find((c) => c.label.toLowerCase() === q.toLowerCase());
+    if (chip) {
+      searchInput.value = chip.label;
+      runQuery(chip.label, async () => chip.embedding);
     }
   };
 
@@ -396,6 +420,7 @@ async function main() {
     if (manifest && controls && tour) {
       let pose: Pose;
       if (touring) {
+        // one lap of the capture path takes about 70 seconds whatever the scene's size
         tourDist += dt * (tour.length / 70);
         pose = tour.at(tourDist);
       } else {
@@ -436,6 +461,8 @@ async function main() {
       fpsAccum = 0;
       fpsFrames = 0;
       statTimer = 0;
+      // the visible count lives on the GPU; reading it back twice a second is plenty and
+      // keeps the readback off the per-frame path
       if (renderer.loaded) renderer.visibleCount().then((n) => (statVisible.textContent = formatCount(n)));
     }
     if (!recording) requestAnimationFrame(loop);

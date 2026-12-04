@@ -1,49 +1,53 @@
 # splatforge
 
-**Photoreal 3D scenes from ordinary photos, with every layer written from scratch:** a
-training loop on hand-written CUDA kernels, a compressed streaming format, and a WebGPU
-renderer that draws the result live in your browser. It trains on a laptop GPU with 4 GB
-of memory, and you can search the scenes with words.
+Gaussian splatting, built from the ground up: my own CUDA kernels for training, my own
+compressed format, and a WebGPU renderer that draws the result live in the browser. All
+of it trains on my laptop's GTX 1650, which has 4 GB of memory, and you can search the
+scenes with words.
 
-**[splatforge3d.vercel.app](https://splatforge3d.vercel.app)**: the live site and viewer
-(needs WebGPU: current Chrome or Edge, or Safari 26+).
+**Live site: [splatforge3d.vercel.app](https://splatforge3d.vercel.app)** (needs WebGPU,
+so current Chrome or Edge, or Safari 26+)
 
 ![Flying through the Truck scene in the browser viewer](assets/flythrough.webp)
 
-<sub>Rendered live by the WebGPU viewer, not a video of the original footage.</sub>
+<sub>That's the WebGPU viewer rendering the trained scene, not the original video.</sub>
 
-## What this is
+## Why I built this
 
-[3D Gaussian Splatting](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/) (Kerbl
-et al., SIGGRAPH 2023) represents a scene as millions of small, semi-transparent, colored
-blobs. Starting from a sparse point cloud, training renders the blobs from the exact spot
-each photo was taken, compares the result with the photo, and moves, reshapes, recolors,
-splits and deletes blobs to close the gap. Once trained, the scene renders from any
-viewpoint in real time.
+I wanted to actually understand 3D Gaussian Splatting
+([Kerbl et al., SIGGRAPH 2023](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/))
+instead of running someone else's code, so I set myself a rule: no reference
+implementation and no splatting library. Every layer gets written by hand, from the
+gradient math up to the pixels on screen.
 
-splatforge reimplements that pipeline without using the reference code or any splatting
-library:
+The idea is simple. A scene is millions of small, soft, semi-transparent colored blobs.
+Training renders them from the exact spot each photo was taken, compares the render with
+the photo, and nudges every blob (position, shape, color, transparency) to close the gap,
+splitting blobs where detail is missing and deleting the ones that do nothing. After
+30,000 rounds of that, any new viewpoint looks like a photo too.
 
-- **A differentiable rasterizer in CUDA.** Tile binning, a GPU radix sort, front-to-back
-  blending, and a hand-derived backward pass that recomputes transparency by division
-  instead of storing per-pixel lists.
-- **A fused per-splat kernel** for projection, 3D covariance and spherical-harmonic color,
-  with its analytic backward pass.
-- **Adaptive density control** (clone, split, prune) that carries the optimizer state
-  through every change.
-- **A PyTorch reference renderer** the CUDA kernels are tested against: forward to ~1e-7,
-  every gradient to ~1e-6.
-- **A streaming web format** about 13× smaller than the trained PLY.
-- **A WebGPU viewer** with its own GPU radix sort, written in WGSL.
-- **Text search:** every splat carries a CLIP embedding, lifted onto the splats through
-  the rasterizer's own backward pass.
+## What's in here
+
+- A differentiable rasterizer in CUDA: tile binning, a GPU radix sort, front-to-back
+  blending, and a backward pass I derived by hand. It rebuilds transparency by division on
+  the way back, so it never has to store per-pixel lists.
+- A fused kernel that projects every splat, works out its 2D shape and evaluates its
+  view-dependent color in one go, with its own analytic backward pass.
+- Densification (clone, split, prune) that carries the Adam state along through every
+  change.
+- A plain PyTorch renderer that all the CUDA is tested against. The kernels agree with it
+  to about 1e-7 going forward and about 1e-6 for every gradient.
+- A streaming format for the web, about 13× smaller than the trained PLY.
+- A WebGPU viewer with its own radix sort written in WGSL.
+- Text search: every splat carries a CLIP embedding, carried onto the splats through the
+  rasterizer's own backward pass (more on that below).
 
 ## Results
 
-Scored on held-out photos (every 8th image, as in the paper) after 30,000 steps on an
-NVIDIA GeForce GTX 1650 (4 GB). Paper numbers are the authors' per-scene results from
-Tables 7 and 8 of [arXiv:2308.04079](https://arxiv.org/abs/2308.04079), trained on an
-A6000.
+Scored the same way as the paper: hold out every 8th photo, train on the rest for 30,000
+steps, then compare renders against the held-out photos. Paper numbers are the authors'
+per-scene results from Tables 7 and 8 of
+[arXiv:2308.04079](https://arxiv.org/abs/2308.04079), which they trained on an A6000.
 
 <!-- results:start -->
 | Scene | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Paper PSNR | Paper SSIM | Training | Splats | Download |
@@ -51,19 +55,11 @@ A6000.
 | Truck <sub>Tanks and Temples</sub> | **25.46** | **0.886** | 0.176 | 25.19 | 0.879 | 121 min | 1.87M | 35.3 MB |
 <!-- results:end -->
 
+On Truck it lands a little above the paper, on a GPU with a twelfth of the memory.
+
 ![A held-out photo next to the render from the same camera](assets/compare.jpg)
 
-<sub>Left: a photo the model never saw. Right: splatforge's render from the same camera.</sub>
-
-### One finding worth knowing
-
-The reference implementation tracks each splat's largest on-screen radius so it can prune
-splats that grow too big, but it resets that tracker inside densification, right before
-pruning reads it, so the rule never fires. An implementation that tracks the radius
-correctly prunes large, legitimate splats (ground near the camera, sky) and loses quality:
-on Truck at step 7,000, **21.57 dB with the rule, 23.85 dB without** (paper: 23.51).
-splatforge matches the reference's effective behavior by default
-(`DensifyConfig.prune_screen`).
+<sub>Left is a photo the model never saw during training. Right is my render from the same camera.</sub>
 
 ## Watch it learn
 
@@ -73,23 +69,49 @@ splatforge matches the reference's effective behavior by default
 
 ![Searching the Truck scene](assets/search.webp)
 
-Segment Anything proposes object masks in each training photo and CLIP embeds every
-object (background greyed out), blended with CLIP embeddings of a pyramid of overlapping
-crops for context. Those 2D features are then **lifted onto the splats with no training at
-all**: for a fixed view,
-the rasterizer's backward pass returns, for every splat *i*,
+Segment Anything finds the objects in each training photo and CLIP describes each one
+(with the background greyed out), mixed with CLIP's view of a few larger crops for
+context. That gives every photo a map of what's where. The fun part is getting those 2D
+maps onto the 3D splats without training anything. For a fixed camera, the rasterizer's
+backward pass already computes
 
 $$\frac{\partial}{\partial c_i} \sum_p g_p \cdot C_p = \sum_p w_{ip}\, g_p$$
 
-where $w_{ip}$ is the splat's blending weight at pixel $p$. Feeding the feature maps in as
-$g$ (and a map of ones for the normalizer) gives every splat the weighted average of the
-features it covers. A k-means codebook then reduces each splat to a 2-byte code. In the
-browser, a query is embedded by CLIP's text tower (loaded on demand) and scored against
-the codebook with LERF-style relevancy; matching splats glow and the rest fade back.
+where $w_{ip}$ is how much splat $i$ contributes to pixel $p$. If you feed a feature map
+in as $g$ (and a map of ones to normalize), every splat comes back with the weighted
+average of the features it covers. So the same code that trains the scene also labels it.
+A k-means codebook then squeezes each splat's meaning into a 2-byte code. In the browser,
+your query goes through CLIP's text side (downloaded only if you type something that isn't
+a suggestion) and gets scored against the codebook; matching splats glow and everything
+else fades back.
+
+## Things that went wrong along the way
+
+**A pruning rule that silently does nothing.** The paper's code tracks each splat's
+biggest on-screen size so it can prune ones that blow up. But the tracker gets reset
+inside densification, right before pruning reads it, so the rule never actually fires. I
+had implemented it the way it's described, and it was deleting big, legitimate splats
+like the ground right in front of the camera. On Truck at step 7,000 that was the
+difference between **21.57 dB** with the rule and **23.85 dB** without it (the paper
+reports 23.51). It's off by default now (`DensifyConfig.prune_screen`).
+
+**Running out of memory at 1.8 million splats.** Densification used to rebuild every
+parameter and its optimizer state on the GPU, so for a moment it held two copies of
+everything. The spike was about 1 GB, which a 4 GB card doesn't have to spare, and the
+first full Truck run crashed less than an hour in. Now each tensor goes through host memory one
+at a time; the spike is 0.24 GB with identical results.
+
+**fp16 being slower.** I assumed half precision would speed up CLIP. On this card it's
+about 3× slower (GTX 16-series cards have no tensor cores), so everything stays fp32.
+
+**Two models that don't fit together.** Segment Anything and CLIP on the GPU at once
+pushed past 4 GB, and Windows started paging GPU memory, which slowed everything to a crawl.
+The search build now runs in two passes, segmentation first and then CLIP, with one model
+loaded at a time.
 
 ## Performance
 
-A full training step (render, loss, backward, Adam) on the trained Truck scene:
+One full training step (render, loss, backward, Adam) on a trained Truck scene:
 
 <!-- perf:start -->
 | Version | ms / step | Speedup |
@@ -101,13 +123,14 @@ A full training step (render, loss, backward, Adam) on the trained Truck scene:
 <sub>One full training step (render, loss, backward, optimizer) on 1.78 million splats at 979×546, averaged over 40 steps on an NVIDIA GeForce GTX 1650.</sub>
 <!-- perf:end -->
 
-The first version used the CUDA rasterizer but computed projection and color with PyTorch
-operations, which launched hundreds of small kernels per step. The second fuses all of it
-into one kernel per splat with a hand-derived backward pass. The third sums each splat's
-gradients across the 32 threads of a warp before writing, since all 32 hit the same splat
-at the same time.
+My first version had the CUDA rasterizer but did projection and color with ordinary
+PyTorch operations, which meant hundreds of tiny kernel launches every step. Fusing all of
+that into one kernel per splat (and deriving its backward pass by hand) was the big win.
+The last bit came from the backward rasterizer: all 32 threads in a warp work on the same
+splat at the same time, so summing their gradients with warp shuffles before writing beats
+32 threads fighting over the same atomic add.
 
-## How the pieces fit
+## How it fits together
 
 ```
 photos ──► COLMAP cameras + sparse points
@@ -123,68 +146,70 @@ photos ──► COLMAP cameras + sparse points
             └──► build_semantic.py ──► semantic.bin.gz ───────┘ (text search)
 ```
 
-| Path | What it is |
+| Where | What |
 |---|---|
 | `splatforge/csrc/rasterize.cu` | Tile binning, radix sort, forward and backward rasterization |
-| `splatforge/csrc/preprocess.cu` | Fused projection, covariance and SH color, forward and backward |
-| `splatforge/render_ref.py` | The plain-PyTorch reference the kernels are tested against |
-| `splatforge/densify.py` | Adaptive density control with optimizer-state surgery |
+| `splatforge/csrc/preprocess.cu` | Projection, 2D shape and SH color, forward and backward |
+| `splatforge/render_ref.py` | The slow PyTorch renderer everything is checked against |
+| `splatforge/densify.py` | Clone, split and prune, with the optimizer state kept in sync |
 | `splatforge/webformat.py` | The `.sfg` streaming format |
-| `splatforge/semantic.py` | SAM + CLIP features, lifting through the backward pass |
-| `web/src/shaders/` | WGSL: splat preprocess, radix sort, splat drawing |
+| `splatforge/semantic.py` | SAM + CLIP features and the backward-pass lifting |
+| `web/src/shaders/` | WGSL for the splat preprocess, radix sort and drawing |
 | `web/src/story.ts`, `viewer.ts` | The project page and the full-screen viewer |
 
-The full derivation of both backward passes is in [docs/backward.md](docs/backward.md).
+I wrote up the math for both backward passes in [docs/backward.md](docs/backward.md).
 
-## Testing
+## Tests
 
 ```bash
-pytest          # CUDA tests skip themselves without a GPU
+pytest          # the CUDA tests skip themselves if there's no GPU
 ```
 
-- The reference renderer is gradchecked end to end against finite differences in float64.
-- The tiled reference matches a brute-force every-pixel-against-every-splat version.
-- The CUDA rasterizer and fused kernel match the reference, forward and backward, for SH
-  degrees 0 to 3, through early termination, the 1/255 alpha cutoff, frustum clamping, and
-  splats behind the camera.
-- Lifting a constant feature map returns that constant on every visible splat.
-- The WGSL radix sort has an in-browser self-test (`viewer.html?selftest`) for order,
-  stability and permutation up to a million keys.
+- The PyTorch reference is gradchecked end to end against finite differences in float64.
+- The tiled reference matches a brute-force version that checks every pixel against every
+  splat.
+- The CUDA kernels match the reference forward and backward for SH degrees 0 to 3,
+  including early termination, the 1/255 alpha cutoff, frustum clamping and splats behind
+  the camera.
+- Lifting a constant feature map gives back that constant on every visible splat.
+- The WGSL radix sort has a self-test in the browser (`viewer.html?selftest`) that checks
+  order, stability and that nothing gets lost, up to a million keys.
 
-## Run it
+## Running it
 
-Requirements: Linux or WSL2, an NVIDIA GPU, CUDA toolkit 12.x, Python 3.10+, Node 20+.
+You'll need Linux or WSL2, an NVIDIA GPU, the CUDA 12 toolkit, Python 3.10+ and Node 20+.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cu124
 pip install -e ".[dev]"
 
-# the benchmark scenes, preprocessed by the 3DGS authors (650 MB)
+# the four benchmark scenes, already preprocessed by the 3DGS authors (650 MB)
 mkdir -p data && cd data
 wget https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/input/tandt_db.zip
 unzip tandt_db.zip && cd ..
 
 scripts/reproduce.sh        # train, evaluate and export all four scenes
-scripts/after_queue.sh      # make them searchable by text
+scripts/after_queue.sh      # then make them searchable
 
 cd web && npm install --ignore-scripts && npx vite   # the site and viewer
 ```
 
 ## Limits
 
-- Training runs at the resolution the benchmark scenes ship with and keeps at most 2.5
+- Training uses the resolution the benchmark scenes come in and caps the scene at 2.5
   million splats so it fits in 4 GB.
-- The viewer needs WebGPU: current Chrome and Edge, or Safari 26 and later.
-- Text search is as good as CLIP's understanding and Segment Anything's masks: objects
-  CLIP describes well light up cleanly, rare or very small things may not.
+- The viewer needs WebGPU (current Chrome and Edge, or Safari 26 and later).
+- Search is only as good as CLIP and Segment Anything. Things CLIP knows well light up
+  cleanly; very small or unusual things sometimes don't.
 
 ## Credits
 
-Method: Bernhard Kerbl, Georgios Kopanas, Thomas Leimkühler and George Drettakis, *3D
-Gaussian Splatting for Real-Time Radiance Field Rendering*, SIGGRAPH 2023. Relevancy
-scoring follows LERF (Kerr et al., 2023). Scenes: Tanks and Temples (Knapitsch et al.,
-2017) and Deep Blending (Hedman et al., 2018), as preprocessed by the 3DGS authors. CLIP:
-Radford et al., 2021. Segment Anything: Kirillov et al., 2023.
+The method is from Bernhard Kerbl, Georgios Kopanas, Thomas Leimkühler and George
+Drettakis, *3D Gaussian Splatting for Real-Time Radiance Field Rendering* (SIGGRAPH 2023).
+The relevancy scoring follows LERF (Kerr et al., 2023). The scenes are Tanks and Temples
+(Knapitsch et al., 2017) and Deep Blending (Hedman et al., 2018), as preprocessed by the
+3DGS authors. CLIP is from Radford et al. (2021) and Segment Anything from Kirillov et al.
+(2023).
 
 MIT licensed.

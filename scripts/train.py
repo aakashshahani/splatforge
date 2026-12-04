@@ -37,7 +37,11 @@ def make_optimizer(g: Gaussians, extent: float, cfg) -> torch.optim.Adam:
 
 
 def means_lr(step: int, total: int, extent: float, cfg) -> float:
-    """Log-linear decay of the position learning rate over training."""
+    """Log-linear decay of the position learning rate over training.
+
+    Positions are scaled by the scene's extent, so the same settings work for a
+    tabletop and a street. Everything else keeps a constant rate, as in the paper.
+    """
     t = min(step / max(total, 1), 1.0)
     lr0, lr1 = cfg.lr_means * extent, cfg.lr_means_final * extent
     return math.exp((1 - t) * math.log(lr0) + t * math.log(lr1))
@@ -115,6 +119,7 @@ def main():
         f"{len(scene.points)} SfM points, extent {scene.extent:.2f}"
     )
 
+    # start from the sparse SfM points: one small round splat per point
     g = Gaussians.from_points(scene.points, scene.colors).to(device)
     opt = make_optimizer(g, scene.extent, cfg)
     densifier = None
@@ -137,6 +142,7 @@ def main():
         if step % cfg.sh_every == 0:
             g.step_sh_degree()
 
+        # every training photo once per epoch, in random order
         if not order:
             order = list(range(len(scene.train_cameras)))
             random.shuffle(order)
@@ -145,6 +151,8 @@ def main():
         gt = scene.train_images[i].to(device, non_blocking=True).float() / 255
 
         out = render(g, cam, bg=bg)
+        # densification decides where to add splats from how hard each one is being pulled
+        # around on screen, so keep the gradient of the projected centers
         out["means2d"].retain_grad()
         loss = photometric_loss(out["rgb"], gt)
         loss.backward()
