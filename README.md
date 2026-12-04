@@ -5,6 +5,9 @@ training loop on hand-written CUDA kernels, a compressed streaming format, and a
 renderer that draws the result live in your browser. It trains on a laptop GPU with 4 GB
 of memory, and you can search the scenes with words.
 
+**[splatforge3d.vercel.app](https://splatforge3d.vercel.app)**: the live site and viewer
+(needs WebGPU: current Chrome or Edge, or Safari 26+).
+
 ![Flying through the Truck scene in the browser viewer](assets/flythrough.webp)
 
 <sub>Rendered live by the WebGPU viewer, not a video of the original footage.</sub>
