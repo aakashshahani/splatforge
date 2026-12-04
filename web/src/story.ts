@@ -353,9 +353,13 @@ function results(data: StoryData) {
         .map(
           (r) => `<tr>
         <td>${r.scene}<span class="scene-set">${r.dataset}</span></td>
-        <td>${f2(r.psnr)}</td><td>${f3(r.ssim)}</td><td>${f3(r.lpips)}</td>
-        <td class="paper">${f2(r.paper_psnr)}</td><td class="paper">${f3(r.paper_ssim)}</td>
-        <td>${Math.round(r.minutes)} min</td><td>${(r.splats / 1e6).toFixed(2)}M</td><td>${r.mb.toFixed(1)} MB</td>
+        <td data-label="PSNR">${f2(r.psnr)}</td><td data-label="SSIM">${f3(r.ssim)}</td>
+        <td data-label="LPIPS">${f3(r.lpips)}</td>
+        <td class="paper" data-label="Paper PSNR">${f2(r.paper_psnr)}</td>
+        <td class="paper" data-label="Paper SSIM">${f3(r.paper_ssim)}</td>
+        <td data-label="Training">${Math.round(r.minutes)} min</td>
+        <td data-label="Splats">${(r.splats / 1e6).toFixed(2)}M</td>
+        <td data-label="Download">${r.mb.toFixed(1)} MB</td>
       </tr>`,
         )
         .join("")}

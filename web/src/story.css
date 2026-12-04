@@ -649,6 +649,48 @@ td .scene-set {
 }
 
 @media (max-width: 640px) {
+  /* results: one block per scene, label beside each value */
+  #results-table thead {
+    display: none;
+  }
+  #results-table,
+  #results-table tbody,
+  #results-table tr {
+    display: block;
+  }
+  #results-table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 16px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--edge);
+  }
+  #results-table td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+  }
+  #results-table td:first-child {
+    grid-column: 1 / -1;
+    margin-bottom: 6px;
+    font-weight: 700;
+  }
+  /* ours next to the paper's */
+  #results-table td:nth-child(2) { order: 1; }
+  #results-table td:nth-child(5) { order: 2; }
+  #results-table td:nth-child(3) { order: 3; }
+  #results-table td:nth-child(6) { order: 4; }
+  #results-table td:nth-child(4) { order: 5; }
+  #results-table td:nth-child(7) { order: 6; }
+  #results-table td:nth-child(8) { order: 7; }
+  #results-table td:nth-child(9) { order: 8; }
+  #results-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.8125rem;
+    color: var(--muted);
+  }
   .masthead nav a:not(.explore-link) {
     display: none;
   }
