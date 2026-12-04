@@ -157,7 +157,9 @@ def main():
         if step % 50 == 0:
             bar.set_postfix(loss=f"{loss.item():.4f}", n=f"{len(g)/1e6:.2f}M",
                             mem=f"{torch.cuda.max_memory_allocated()/2**30:.2f}G")
-        if cfg.timelapse_every and (step % cfg.timelapse_every == 0 or step == 1):
+        # the first couple of thousand steps change the most, so snapshot them 10x as often
+        early = step <= 2000 and step % max(1, cfg.timelapse_every // 10) == 0
+        if cfg.timelapse_every and (step % cfg.timelapse_every == 0 or step == 1 or early):
             with torch.no_grad():
                 o = render(g, view_cam, bg=bg)
             Image.fromarray(to_image(o["rgb"])).save(out_dir / "timelapse" / f"{step:06d}.jpg",
