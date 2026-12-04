@@ -46,6 +46,7 @@ def main():
     ap.add_argument("--web", default="web/public")
     ap.add_argument("--frames", type=int, default=80)
     ap.add_argument("--compare-views", type=int, default=5)
+    ap.add_argument("--assets", default="assets", help="where README images go ('' to skip)")
     args = ap.parse_args()
 
     outputs, web = Path(args.outputs), Path(args.web)
@@ -152,6 +153,28 @@ def main():
         ),
     }
     (story / "data.json").write_text(json.dumps(data, indent=2))
+
+    if args.assets:
+        assets = Path(args.assets)
+        assets.mkdir(parents=True, exist_ok=True)
+        # photo | render, side by side with a thin gap
+        v = compare[len(compare) // 2]
+        photo, render = Image.open(web / v["photo"]), Image.open(web / v["render"])
+        w, h = photo.size
+        gap = 8
+        sheet = Image.new("RGB", (2 * w + gap, h), (30, 35, 38))
+        sheet.paste(photo, (0, 0))
+        sheet.paste(render, (w + gap, 0))
+        save_jpg(sheet, assets / "compare.jpg", 1600, 85)
+        # training timelapse at README size
+        tl = [Image.open(web / f["src"]).convert("RGB") for f in frames]
+        tw = 720
+        tl = [im.resize((tw, round(im.height * tw / im.width)), Image.Resampling.LANCZOS)
+              for im in tl]
+        durations = [70] * len(tl)
+        durations[-1] = 1500
+        tl[0].save(assets / "timelapse.webp", save_all=True, append_images=tl[1:],
+                   duration=durations, loop=0, quality=80, method=6)
     print(f"story data: {len(frames)} timelapse frames, {len(compare)} comparison views, "
           f"{len(results)} scenes")
 
