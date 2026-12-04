@@ -324,6 +324,10 @@ export class SplatRenderer {
     return out;
   }
 
+  idle(): Promise<void> {
+    return this.device.queue.onSubmittedWorkDone();
+  }
+
   /** Number of splats that survived culling last frame (async, for the stats readout). */
   async visibleCount(): Promise<number> {
     const read = this.device.createBuffer({

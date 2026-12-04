@@ -1,9 +1,11 @@
-"""Turn the frames saved with --timelapse-every into an animated WebP.
+"""Turn a folder of frames into an animated WebP.
 
     python scripts/make_timelapse.py outputs/truck/timelapse assets/truck_timelapse.webp
+    python scripts/make_timelapse.py flythrough_frames assets/truck.webp --all --fps 30
 
-Frames are picked on a log scale of training steps, since nearly all of the visible
-change happens early, and the last frame is held for a moment.
+For training timelapses, frames are picked on a log scale of training steps, since
+nearly all of the visible change happens early, and the last frame is held for a moment.
+With --all every frame is used in order (for viewer fly-throughs).
 """
 
 from __future__ import annotations
@@ -23,12 +25,16 @@ def main():
     ap.add_argument("--width", type=int, default=720)
     ap.add_argument("--fps", type=int, default=15)
     ap.add_argument("--hold", type=float, default=1.5, help="seconds to hold the final frame")
+    ap.add_argument("--all", action="store_true", help="use every frame, in order")
     args = ap.parse_args()
 
-    files = sorted(Path(args.frames).glob("*.jpg"))
-    steps = np.array([int(f.stem) for f in files])
-    targets = np.geomspace(max(steps.min(), 1), steps.max(), args.count)
-    picks = sorted({int(np.abs(steps - t).argmin()) for t in targets})
+    files = sorted([*Path(args.frames).glob("*.jpg"), *Path(args.frames).glob("*.png")])
+    if args.all:
+        picks = list(range(len(files)))
+    else:
+        steps = np.array([int(f.stem) for f in files])
+        targets = np.geomspace(max(steps.min(), 1), steps.max(), args.count)
+        picks = sorted({int(np.abs(steps - t).argmin()) for t in targets})
 
     frames = []
     for i in picks:
@@ -36,7 +42,8 @@ def main():
         h = round(im.height * args.width / im.width)
         frames.append(im.resize((args.width, h), Image.Resampling.LANCZOS))
     durations = [1000 // args.fps] * len(frames)
-    durations[-1] = int(args.hold * 1000)
+    if not args.all:
+        durations[-1] = int(args.hold * 1000)
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     frames[0].save(args.out, save_all=True, append_images=frames[1:], duration=durations, loop=0,

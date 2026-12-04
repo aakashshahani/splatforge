@@ -411,3 +411,11 @@ a {
     transition: none;
   }
 }
+
+/* clean frames for README captures */
+.recording .top,
+.recording .bottom,
+.recording .hint,
+.recording .progress {
+  display: none;
+}

@@ -219,6 +219,31 @@ async function main() {
     }
   };
 
+  // ?record: no animation loop; an external driver renders exact tour positions
+  const recording = new URLSearchParams(location.search).has("record");
+  (window as unknown as Record<string, unknown>).__splatforge = {
+    ready: () => !!manifest && renderer.loaded >= (manifest?.splats ?? Infinity),
+    renderTour: async (fraction: number, w: number, h: number) => {
+      if (!manifest || !tour) return;
+      canvas.width = w;
+      canvas.height = h;
+      const pose = tour.at(fraction * tour.length);
+      const fy = h / (2 * Math.tan(fovY / 2));
+      renderer.frame(
+        {
+          view: viewMatrix(pose), campos: pose.position, focal: [fy, fy], principal: [w / 2, h / 2],
+          viewport: [w, h], shDegree: manifest.sh_degree, mode, time: 1e6, near: manifest.near,
+          far: manifest.far, splatScale: 1, depthRange: manifest.depth_range,
+        },
+        BACKGROUND,
+      );
+      await renderer.idle();
+    },
+  };
+  if (recording) {
+    document.body.classList.add("recording");
+  }
+
   let last = performance.now();
   let fpsAccum = 0;
   let fpsFrames = 0;
@@ -265,9 +290,9 @@ async function main() {
       statTimer = 0;
       if (renderer.loaded) renderer.visibleCount().then((n) => (statVisible.textContent = formatCount(n)));
     }
-    requestAnimationFrame(loop);
+    if (!recording) requestAnimationFrame(loop);
   };
-  requestAnimationFrame(loop);
+  if (!recording) requestAnimationFrame(loop);
 
   const initial = location.hash.slice(1);
   open(scenes.some((s) => s.id === initial) ? initial : scenes[0].id);
