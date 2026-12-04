@@ -21,6 +21,7 @@
       <a class="brand" href="./">splatforge</a>
       <nav>
         <a href="#learn">How it learns</a>
+        <a href="#ask" class="ask-link" hidden>Ask it</a>
         <a href="#inside">Inside</a>
         <a href="#results">Results</a>
         <a class="explore-link" href="viewer.html">Explore in 3D</a>
@@ -100,6 +101,22 @@
           </div>
           <div class="cmp-picker" id="cmp-picker" aria-label="Choose a view"></div>
           <figcaption id="cmp-caption"></figcaption>
+        </figure>
+      </section>
+
+      <section id="ask" class="block" hidden>
+        <div class="block-head">
+          <h2>Ask the scene</h2>
+          <p>
+            Every blob also carries a sense of what it shows, borrowed from CLIP, an image and
+            text model that looked at each photo. Pick a word and the scene answers in 3D:
+            matching blobs glow and everything else fades back.
+          </p>
+        </div>
+        <figure class="ask">
+          <div class="ask-stage"><canvas id="ask-canvas" aria-label="Searchable 3D scene"></canvas></div>
+          <div class="ask-chips" role="group" aria-label="Words to search for"></div>
+          <figcaption id="ask-caption"></figcaption>
         </figure>
       </section>
 

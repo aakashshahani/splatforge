@@ -1,7 +1,5 @@
 import "./story.css";
-import { cameraCenter, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
-import { loadScene } from "./loader";
-import { SplatRenderer } from "./renderer";
+import { ScenePlayer } from "./player";
 
 // Everything numeric on this page comes from story/data.json, written by
 // scripts/export_site.py from real training runs.
@@ -28,20 +26,10 @@ interface StoryData {
   results_note: string;
 }
 
-interface Manifest {
-  file: string;
-  splats: number;
-  sh_degree: number;
-  near: number;
-  far: number;
-  depth_range: [number, number];
-  cameras: CaptureCamera[];
-}
 
 const $ = <T extends Element>(sel: string) => document.querySelector(sel) as T;
 const base = import.meta.env.BASE_URL;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const BACKGROUND: [number, number, number] = [30 / 255, 35 / 255, 38 / 255];
 
 const words = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)} million` : `${Math.round(n / 1e3).toLocaleString()} thousand`;
@@ -57,95 +45,91 @@ async function hero(data: StoryData) {
   const section = $<HTMLElement>(".hero");
   const beats = [...document.querySelectorAll<HTMLElement>(".beat")];
   const cue = $<HTMLElement>(".scroll-cue");
-
-  // beats follow scroll even if WebGPU is missing
-  let progress = 0;
-  const onScroll = () => {
-    const r = section.getBoundingClientRect();
-    const travel = section.offsetHeight - window.innerHeight;
-    progress = Math.min(1, Math.max(0, -r.top / Math.max(1, travel)));
-    const active = progress < 0.26 ? 0 : progress < 0.6 ? 1 : 2;
-    beats.forEach((b, i) => b.classList.toggle("on", i === active));
-    cue.style.opacity = progress > 0.05 ? "0" : "1";
-  };
   const masthead = $<HTMLElement>(".masthead");
-  const onScrollMast = () =>
-    masthead.classList.toggle("solid", section.getBoundingClientRect().bottom < 80);
-  window.addEventListener("scroll", onScroll, { passive: true });
-  window.addEventListener("scroll", onScrollMast, { passive: true });
-  onScroll();
-  onScrollMast();
 
-  let renderer: SplatRenderer;
-  try {
-    renderer = await SplatRenderer.create(canvas);
-  } catch {
-    $<HTMLElement>(".fallback").hidden = false;
-    return;
-  }
-
-  const id = data.hero.scene;
-  const m: Manifest = await (await fetch(`${base}scenes/${id}/manifest.json`)).json();
-  const tour = new Tour(m.cameras);
-  const cam0 = m.cameras[0];
-  const fovY = 2 * Math.atan(cam0.height / (2 * cam0.fy));
-  const still: Pose = { position: cameraCenter(cam0) as Vec3, R: cam0.R };
-  const start = performance.now();
-
-  loadScene(`${base}scenes/${id}/${m.file}`, {
-    onHeader: (h) => renderer.allocate(h),
-    onChunks: (first, headers, words) =>
-      renderer.upload(first, headers, words, (performance.now() - start) / 1000),
-    onProgress: () => {},
-  }).catch((e) => console.error(e));
-
-  // only draw while the hero is on screen
-  let visible = true;
-  new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(section);
-
-  // scroll -> splat size: whole, then shrinking to reveal the blobs, then whole again
+  let player: ScenePlayer | null = null;
   const smooth = (a: number, b: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
   };
-  let dist = 0;
-  let last = performance.now();
-  const frame = (now: number) => {
-    const dt = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    if (visible) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const w = Math.round(canvas.clientWidth * dpr);
-      const h = Math.round(canvas.clientHeight * dpr);
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      if (!reducedMotion) dist += dt * (tour.length / 90);
-      const pose = reducedMotion ? still : tour.at(dist);
-      const shrink = smooth(0.18, 0.5, progress) * (1 - smooth(0.72, 0.95, progress));
-      const fy = h / (2 * Math.tan(fovY / 2));
-      renderer.frame(
-        {
-          view: viewMatrix(pose),
-          campos: pose.position,
-          focal: [fy, fy],
-          principal: [w / 2, h / 2],
-          viewport: [w, h],
-          shDegree: m.sh_degree,
-          mode: 0,
-          time: (now - start) / 1000,
-          near: m.near,
-          far: m.far,
-          splatScale: 1 - 0.86 * shrink,
-          depthRange: m.depth_range,
-        },
-        BACKGROUND,
-      );
-    }
-    requestAnimationFrame(frame);
+  // beats and the dissolve follow scroll; the copy works even without WebGPU
+  const onScroll = () => {
+    const r = section.getBoundingClientRect();
+    const travel = section.offsetHeight - window.innerHeight;
+    const progress = Math.min(1, Math.max(0, -r.top / Math.max(1, travel)));
+    const active = progress < 0.26 ? 0 : progress < 0.6 ? 1 : 2;
+    beats.forEach((b, i) => b.classList.toggle("on", i === active));
+    cue.style.opacity = progress > 0.05 ? "0" : "1";
+    masthead.classList.toggle("solid", r.bottom < 80);
+    // whole, then shrinking to reveal the blobs, then whole again
+    const shrink = smooth(0.18, 0.5, progress) * (1 - smooth(0.72, 0.95, progress));
+    if (player) player.splatScale = 1 - 0.86 * shrink;
   };
-  requestAnimationFrame(frame);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  try {
+    player = await ScenePlayer.create(canvas, `${base}scenes/${data.hero.scene}`, { still: reducedMotion });
+    onScroll();
+  } catch {
+    $<HTMLElement>(".fallback").hidden = false;
+  }
+}
+
+// ----------------------------------------------------------------- ask
+
+async function ask(data: StoryData) {
+  const dir = `${base}scenes/${data.hero.scene}`;
+  const manifest = await (await fetch(`${dir}/manifest.json`)).json();
+  if (!manifest.searchable || !("gpu" in navigator)) return;
+  const section = $<HTMLElement>("#ask");
+  section.hidden = false;
+  $<HTMLElement>(".ask-link").hidden = false;
+
+  const player = await ScenePlayer.create($<HTMLCanvasElement>("#ask-canvas"), dir, { speed: 140 });
+  const search = await player.loadSearch();
+  const chips = $<HTMLElement>(".ask-chips");
+  const caption = $<HTMLElement>("#ask-caption");
+  const buttons: HTMLButtonElement[] = [];
+  let autoplay = !reducedMotion;
+
+  const pick = async (i: number | null) => {
+    buttons.forEach((b, j) => b.setAttribute("aria-pressed", String(i === j)));
+    if (i === null) {
+      await player.highlight(null);
+      caption.textContent = "Pick a word to search the scene.";
+      return;
+    }
+    const s = search.suggestions[i];
+    const r = await player.highlight(s.embedding);
+    if (r) {
+      caption.textContent = `“${s.label}”: ${(r.coverage * 100).toFixed(1)}% of the scene's blobs match.`;
+    }
+  };
+
+  search.suggestions.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = s.label;
+    b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      autoplay = false;
+      pick(b.getAttribute("aria-pressed") === "true" ? null : i);
+    });
+    chips.append(b);
+    buttons.push(b);
+  });
+  pick(null);
+
+  // cycle through the suggestions until someone clicks one
+  let next = 0;
+  let inView = false;
+  new IntersectionObserver(([e]) => (inView = e.isIntersecting), { threshold: 0.5 }).observe(section);
+  window.setInterval(() => {
+    if (!autoplay || !inView || !search.suggestions.length) return;
+    pick(next);
+    next = (next + 1) % search.suggestions.length;
+  }, 3200);
 }
 
 // ----------------------------------------------------------- timelapse
@@ -326,6 +310,7 @@ async function main() {
   fill("photos", String(data.hero.photos));
   fill("compression", String(Math.round(data.compression)));
   hero(data);
+  ask(data).catch((e) => console.error(e));
   timelapse(data);
   compare(data);
   profileChart(data);

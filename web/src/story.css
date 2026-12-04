@@ -724,3 +724,53 @@ td .scene-set {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---- ask the scene ---- */
+
+#ask[hidden],
+.ask-link[hidden] {
+  display: none;
+}
+
+.ask-stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #15191b;
+}
+
+#ask-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ask-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.ask-chips button {
+  padding: 7px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(233 236 234 / 0.08);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--paper);
+  font-size: 0.9375rem;
+}
+
+.ask-chips button:hover {
+  background: rgb(233 236 234 / 0.14);
+}
+
+.ask-chips button[aria-pressed="true"] {
+  background: var(--amber);
+  color: var(--graphite);
+  box-shadow: none;
+}
