@@ -176,6 +176,7 @@ export class ScenePlayer {
           searchMix: this.searchMix,
           searchThreshold: this.threshold,
           linesMix: this.linesMix,
+          cullOpacity: this.res.cull,
         },
         BACKGROUND,
       );

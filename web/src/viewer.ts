@@ -420,6 +420,7 @@ async function main() {
           searchMix,
           searchThreshold,
           linesMix: camsMix,
+          cullOpacity: res.cull,
         },
         BACKGROUND,
       );

@@ -24,6 +24,7 @@ export interface FrameParams {
   searchMix?: number;
   searchThreshold?: number;
   linesMix?: number;
+  cullOpacity?: number;
 }
 
 /** GPU-driven splat renderer: preprocess -> radix sort -> instanced draw, every frame. */
@@ -308,6 +309,7 @@ export class SplatRenderer {
     f[34] = p.searchMix ?? 0;
     f[35] = p.searchThreshold ?? 0.55;
     f[36] = p.linesMix ?? 0;
+    f[37] = p.cullOpacity ?? 0;
     d.queue.writeBuffer(this.uniforms, 0, this.uniformData);
 
     const enc = d.createCommandEncoder();

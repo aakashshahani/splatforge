@@ -3,6 +3,8 @@
 
 export class AdaptiveResolution {
   scale: number;
+  /** opacity below which splats are skipped; only raised once resolution is at its floor */
+  cull = 0;
   private ema = 16.7;
   private since = 0;
 
@@ -17,11 +19,14 @@ export class AdaptiveResolution {
     this.since += dt;
     if (this.since < 0.5) return;
     this.since = 0;
-    if (this.ema > 24 && this.scale > this.min) {
-      this.scale = Math.max(this.min, this.scale - 0.1);
-    } else if (this.ema < 18 && this.scale < this.max) {
-      // at the display's refresh rate with time to spare: claw resolution back slowly
-      this.scale = Math.min(this.max, this.scale + 0.05);
+    if (this.ema > 24) {
+      if (this.scale > this.min) this.scale = Math.max(this.min, this.scale - 0.1);
+      // still slow at the lowest resolution: drop the faintest splats to shrink the sort
+      else this.cull = Math.min(0.3, this.cull + 0.05);
+    } else if (this.ema < 18) {
+      // running at the display's refresh rate: restore detail first, then resolution
+      if (this.cull > 0) this.cull = Math.max(0, this.cull - 0.025);
+      else if (this.scale < this.max) this.scale = Math.min(this.max, this.scale + 0.05);
     }
   }
 

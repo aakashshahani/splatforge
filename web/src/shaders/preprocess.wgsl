@@ -19,6 +19,7 @@ struct Uniforms {
   search_mix: f32,        // 0 = normal view, 1 = search highlighting fully on
   search_threshold: f32,  // relevancy at which a splat counts as a match
   lines_mix: f32,
+  cull_opacity: f32,      // raised on slow GPUs to skip the faintest splats
 };
 
 struct Splat2D {
@@ -139,7 +140,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // each chunk fades in as it arrives
   let num_chunks = arrayLength(&chunks) / 19u;
   opacity *= smoothstep(0.0, 0.9, U.time - chunks[num_chunks * 18u + c]);
-  if (opacity < 1.0 / 255.0) { return; }
+  if (opacity < max(1.0 / 255.0, U.cull_opacity)) { return; }
 
   let plo = vec3f(chunks[h], chunks[h + 1u], chunks[h + 2u]);
   let phi = vec3f(chunks[h + 3u], chunks[h + 4u], chunks[h + 5u]);
