@@ -236,6 +236,7 @@ a {
   border-radius: 999px;
 }
 
+.actions .cams[aria-pressed="true"],
 .actions .about-toggle[aria-expanded="true"] {
   box-shadow: inset 0 0 0 1px var(--amber);
 }
@@ -374,7 +375,8 @@ a {
   .actions {
     grid-area: actions;
   }
-  .actions .tour {
+  .actions .tour,
+  .actions .cams {
     display: none;
   }
   .modes button {

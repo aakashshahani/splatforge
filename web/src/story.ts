@@ -64,7 +64,11 @@ async function hero(data: StoryData) {
     masthead.classList.toggle("solid", r.bottom < 80);
     // whole, then shrinking to reveal the blobs, then whole again
     const shrink = smooth(0.18, 0.5, progress) * (1 - smooth(0.72, 0.95, progress));
-    if (player) player.splatScale = 1 - 0.86 * shrink;
+    if (player) {
+      player.splatScale = 1 - 0.86 * shrink;
+      // the third beat is about the photos: show where each one was taken
+      player.linesMix = smooth(0.6, 0.7, progress) * (1 - smooth(0.9, 0.98, progress));
+    }
   };
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();

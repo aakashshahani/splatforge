@@ -18,6 +18,7 @@ struct Uniforms {
   depth_range: vec2f,     // colormap range for the depth view
   search_mix: f32,        // 0 = normal view, 1 = search highlighting fully on
   search_threshold: f32,  // relevancy at which a splat counts as a match
+  lines_mix: f32,
 };
 
 struct Splat2D {

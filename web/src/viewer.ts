@@ -1,5 +1,5 @@
 import "./style.css";
-import { cameraCenter, Controls, fitFocal, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
+import { cameraCenter, Controls, fitFocal, frustumLines, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
 import { loadScene } from "./loader";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch, textEncoder } from "./semantic";
@@ -135,6 +135,11 @@ async function main() {
 
   async function open(id: string) {
     currentId = id;
+    if (camsTarget) {
+      camsTarget = 0;
+      camsMix = 0;
+      $<HTMLButtonElement>(".cams").setAttribute("aria-pressed", "false");
+    }
     abort?.abort();
     abort = new AbortController();
     for (const b of nav.querySelectorAll<HTMLButtonElement>("button")) {
@@ -314,6 +319,24 @@ async function main() {
     }
   };
 
+  // ---- capture cameras ----
+  const camsButton = $<HTMLButtonElement>(".cams");
+  let camsTarget = 0;
+  let camsMix = 0;
+  let camsFor = "";
+  const toggleCams = () => {
+    camsTarget = camsTarget ? 0 : 1;
+    camsButton.setAttribute("aria-pressed", String(!!camsTarget));
+    if (camsTarget && manifest && camsFor !== currentId) {
+      renderer.setLines(frustumLines(manifest.cameras, 0.07 * manifest.scale));
+      camsFor = currentId;
+    }
+  };
+  camsButton.addEventListener("click", toggleCams);
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "KeyC" && !(e.target as HTMLElement).closest("input")) toggleCams();
+  });
+
   // ---- frame loop ----
   const resize = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -395,10 +418,12 @@ async function main() {
           depthRange: manifest.depth_range,
           searchMix,
           searchThreshold,
+          linesMix: camsMix,
         },
         BACKGROUND,
       );
     }
+    camsMix += (camsTarget - camsMix) * Math.min(1, dt * 6);
     searchMix += (searchTarget - searchMix) * Math.min(1, dt * 6);
     if (Math.abs(searchTarget - searchMix) < 0.002) searchMix = searchTarget;
     fpsAccum += dt;

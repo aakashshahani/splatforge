@@ -269,3 +269,22 @@ export class Controls {
     window.addEventListener("blur", () => this.keys.clear());
   }
 }
+
+/** Line segments outlining each capture camera as a small pyramid (apex at its center). */
+export function frustumLines(cams: CaptureCamera[], size: number): Float32Array<ArrayBuffer> {
+  const out: number[] = [];
+  for (const c of cams) {
+    const o = cameraCenter(c);
+    const { right, down, forward } = axesOf(c.R);
+    const ty = c.height / (2 * c.fy);
+    const tx = ty * ((c.width ?? c.height * 16 / 9) / c.height);
+    const corner = (sx: number, sy: number): Vec3 =>
+      add(o, scale(add(add(forward, scale(right, sx * tx)), scale(down, sy * ty)), size));
+    const k = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+    for (let i = 0; i < 4; i++) {
+      out.push(...o, ...k[i]); // apex to corner
+      out.push(...k[i], ...k[(i + 1) % 4]); // image rectangle
+    }
+  }
+  return new Float32Array(out);
+}

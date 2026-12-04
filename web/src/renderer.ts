@@ -1,6 +1,7 @@
 import preprocessSrc from "./shaders/preprocess.wgsl?raw";
 import renderSrc from "./shaders/render.wgsl?raw";
 import sortSrc from "./shaders/sort.wgsl?raw";
+import linesSrc from "./shaders/lines.wgsl?raw";
 import type { SceneHeader } from "./loader";
 
 export const SPLAT_WORDS = 5;
@@ -22,6 +23,7 @@ export interface FrameParams {
   depthRange: [number, number];
   searchMix?: number;
   searchThreshold?: number;
+  linesMix?: number;
 }
 
 /** GPU-driven splat renderer: preprocess -> radix sort -> instanced draw, every frame. */
@@ -52,6 +54,10 @@ export class SplatRenderer {
   private sortBG!: Record<string, GPUBindGroup[]>;
   private passBG!: GPUBindGroup[][];
   private renderBG!: GPUBindGroup;
+  private linePipe: GPURenderPipeline | null = null;
+  private lineBG: GPUBindGroup | null = null;
+  private lineBuf: GPUBuffer | null = null;
+  private lineVerts = 0;
 
   capacity = 0;
   loaded = 0;
@@ -239,6 +245,38 @@ export class SplatRenderer {
     this.device.queue.writeBuffer(this.semantic, 4, scores);
   }
 
+  /** World-space line segments (xyz per vertex, pairs form segments) drawn over the splats. */
+  setLines(points: Float32Array<ArrayBuffer>) {
+    const d = this.device;
+    if (!this.linePipe) {
+      const mod = d.createShaderModule({ code: linesSrc, label: "lines" });
+      const blend: GPUBlendState = {
+        color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+        alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+      };
+      this.linePipe = d.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: mod, entryPoint: "vs" },
+        fragment: { module: mod, entryPoint: "fs", targets: [{ format: this.format, blend }] },
+        primitive: { topology: "line-list" },
+      });
+    }
+    this.lineBuf?.destroy();
+    this.lineBuf = d.createBuffer({
+      size: Math.max(16, points.byteLength),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    d.queue.writeBuffer(this.lineBuf, 0, points);
+    this.lineVerts = points.length / 3;
+    this.lineBG = d.createBindGroup({
+      layout: this.linePipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.uniforms } },
+        { binding: 1, resource: { buffer: this.lineBuf } },
+      ],
+    });
+  }
+
   /** Upload streamed chunks: headers (18 floats each) and packed splat words. */
   upload(firstChunk: number, headers: Float32Array<ArrayBuffer>, words: Uint32Array<ArrayBuffer>, time: number) {
     const q = this.device.queue;
@@ -269,6 +307,7 @@ export class SplatRenderer {
     f.set(p.depthRange, 32);
     f[34] = p.searchMix ?? 0;
     f[35] = p.searchThreshold ?? 0.55;
+    f[36] = p.linesMix ?? 0;
     d.queue.writeBuffer(this.uniforms, 0, this.uniformData);
 
     const enc = d.createCommandEncoder();
@@ -298,6 +337,11 @@ export class SplatRenderer {
       rp.setPipeline(this.renderPipe);
       rp.setBindGroup(0, this.renderBG);
       rp.drawIndirect(this.indirect, 24);
+    }
+    if ((p.linesMix ?? 0) > 0 && this.linePipe && this.lineBG) {
+      rp.setPipeline(this.linePipe);
+      rp.setBindGroup(0, this.lineBG);
+      rp.draw(this.lineVerts);
     }
     rp.end();
     d.queue.submit([enc.finish()]);

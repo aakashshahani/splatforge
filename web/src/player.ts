@@ -1,6 +1,6 @@
 // A self-contained live scene on a canvas: loads a scene, runs a camera, renders only
 // while visible. Used by the story page (hero and the search demo).
-import { cameraCenter, fitFocal, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
+import { cameraCenter, fitFocal, frustumLines, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
 import { loadScene } from "./loader";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch } from "./semantic";
@@ -23,6 +23,9 @@ export class ScenePlayer {
   splatScale = 1;
   mode = 0;
   searchTarget = 0;
+  /** 0..1 visibility of the capture-camera frustums */
+  linesMix = 0;
+  private linesReady = false;
   private searchMix = 0;
   private search: SceneSearch | null = null;
   private visible = true;
@@ -126,6 +129,10 @@ export class ScenePlayer {
         ] as [number, number, number],
       };
       const fy = fitFocal(this.manifest.cameras[0], w, h);
+      if (this.linesMix > 0 && !this.linesReady) {
+        this.renderer.setLines(frustumLines(this.manifest.cameras, 0.07 * this.manifest.scale));
+        this.linesReady = true;
+      }
       const m = this.manifest;
       this.searchMix += (this.searchTarget - this.searchMix) * Math.min(1, dt * 5);
       this.renderer.frame(
@@ -144,6 +151,7 @@ export class ScenePlayer {
           depthRange: m.depth_range,
           searchMix: this.searchMix,
           searchThreshold: this.threshold,
+          linesMix: this.linesMix,
         },
         BACKGROUND,
       );
