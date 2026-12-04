@@ -70,7 +70,15 @@ async function hero(data: StoryData) {
   onScroll();
 
   try {
-    player = await ScenePlayer.create(canvas, `${base}scenes/${data.hero.scene}`, { still: reducedMotion });
+    const bar = $<HTMLElement>(".hero-progress span");
+    player = await ScenePlayer.create(canvas, `${base}scenes/${data.hero.scene}`, {
+      still: reducedMotion,
+      parallax: reducedMotion ? 0 : 0.035,
+      onProgress: (f) => {
+        bar.style.transform = `scaleX(${f})`;
+        if (f >= 1) bar.parentElement!.classList.add("done");
+      },
+    });
     onScroll();
   } catch {
     $<HTMLElement>(".fallback").hidden = false;

@@ -126,6 +126,29 @@ button {
   display: block;
 }
 
+.hero-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 11;
+  transition: opacity 0.8s ease 0.5s;
+}
+
+.hero-progress span {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s linear;
+}
+
+.hero-progress.done {
+  opacity: 0;
+}
+
 .hero-shade {
   position: absolute;
   inset: 0;

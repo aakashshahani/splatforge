@@ -13,6 +13,7 @@ export interface Manifest {
   far: number;
   depth_range: [number, number];
   cameras: CaptureCamera[];
+  scale: number;
   searchable?: boolean;
 }
 
@@ -28,6 +29,8 @@ export class ScenePlayer {
   private tourDist = 0;
   private start = performance.now();
   readonly tour: Tour;
+  /** pointer position in [-1, 1]^2, eased into a small camera shift (0 disables) */
+  private parallax = { x: 0, y: 0, tx: 0, ty: 0, amount: 0 };
 
   private constructor(
     private canvas: HTMLCanvasElement,
@@ -43,18 +46,29 @@ export class ScenePlayer {
     requestAnimationFrame((t) => this.loop(t, t));
   }
 
-  static async create(canvas: HTMLCanvasElement, dir: string, opts: { speed?: number; still?: boolean } = {}) {
+  static async create(
+    canvas: HTMLCanvasElement,
+    dir: string,
+    opts: { speed?: number; still?: boolean; parallax?: number; onProgress?: (f: number) => void } = {},
+  ) {
     const renderer = await SplatRenderer.create(canvas);
     const manifest: Manifest = await (await fetch(`${dir}/manifest.json`)).json();
     const c0 = manifest.cameras[0];
     const still: Pose = { position: cameraCenter(c0) as Vec3, R: c0.R };
     const player = new ScenePlayer(canvas, renderer, manifest, dir,
       opts.still ? () => still : null, opts.speed ?? 90);
+    if (opts.parallax) {
+      player.parallax.amount = opts.parallax * manifest.scale;
+      window.addEventListener("pointermove", (e) => {
+        player.parallax.tx = (e.clientX / window.innerWidth) * 2 - 1;
+        player.parallax.ty = (e.clientY / window.innerHeight) * 2 - 1;
+      }, { passive: true });
+    }
     loadScene(`${dir}/${manifest.file}`, {
       onHeader: (h) => renderer.allocate(h),
       onChunks: (first, headers, words) =>
         renderer.upload(first, headers, words, (performance.now() - player.start) / 1000),
-      onProgress: () => {},
+      onProgress: (f) => opts.onProgress?.(f),
     }).catch((e) => console.error(e));
     return player;
   }
@@ -95,7 +109,22 @@ export class ScenePlayer {
         c.height = h;
       }
       this.tourDist += dt * (this.tour.length / this.speed);
-      const pose = this.pose ? this.pose(this.tour, this.tourDist) : this.tour.at(this.tourDist);
+      const base = this.pose ? this.pose(this.tour, this.tourDist) : this.tour.at(this.tourDist);
+      const px = this.parallax;
+      const ease = Math.min(1, dt * 3);
+      px.x += (px.tx - px.x) * ease;
+      px.y += (px.ty - px.y) * ease;
+      const R = base.R;
+      const dx = px.x * px.amount;
+      const dy = px.y * px.amount * 0.6;
+      const pose = {
+        R,
+        position: [
+          base.position[0] + R[0] * dx + R[3] * dy,
+          base.position[1] + R[1] * dx + R[4] * dy,
+          base.position[2] + R[2] * dx + R[5] * dy,
+        ] as [number, number, number],
+      };
       const fy = fitFocal(this.manifest.cameras[0], w, h);
       const m = this.manifest;
       this.searchMix += (this.searchTarget - this.searchMix) * Math.min(1, dt * 5);
