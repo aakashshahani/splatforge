@@ -23,6 +23,15 @@
       <nav class="scenes" aria-label="Scenes"></nav>
     </header>
 
+    <div class="search" hidden>
+      <form class="search-form glass" role="search">
+        <input id="search-input" type="search" placeholder="Search this scene" aria-label="Search this scene" autocomplete="off" spellcheck="false" />
+        <button type="button" class="search-clear" aria-label="Clear search" hidden>×</button>
+      </form>
+      <div class="chips" aria-label="Suggestions"></div>
+      <p class="search-status" aria-live="polite"></p>
+    </div>
+
     <p class="hint">Drag to look around, scroll to zoom, right-drag to pan, WASD to fly</p>
 
     <footer class="bottom">

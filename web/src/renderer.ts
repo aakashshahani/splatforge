@@ -20,6 +20,8 @@ export interface FrameParams {
   far: number;
   splatScale: number;
   depthRange: [number, number];
+  searchMix?: number;
+  searchThreshold?: number;
 }
 
 /** GPU-driven splat renderer: preprocess -> radix sort -> instanced draw, every frame. */
@@ -31,7 +33,8 @@ export class SplatRenderer {
   private uniforms: GPUBuffer;
   private packed!: GPUBuffer;
   private chunks!: GPUBuffer;
-  private chunkTime!: GPUBuffer;
+  private semantic!: GPUBuffer;
+  private numChunks = 0;
   private codebook!: GPUBuffer;
   private splats!: GPUBuffer;
   private keys: GPUBuffer[] = [];
@@ -99,9 +102,12 @@ export class SplatRenderer {
       d.createBuffer({ size: Math.max(16, Math.ceil(size / 4) * 4), usage });
 
     this.packed = buf(n * SPLAT_WORDS * 4);
-    this.chunks = buf(header.chunks * CHUNK_FLOATS * 4);
-    this.chunkTime = buf(header.chunks * 4);
-    d.queue.writeBuffer(this.chunkTime, 0, new Float32Array(header.chunks).fill(1e9));
+    // quantization ranges for every chunk, followed by each chunk's arrival time
+    this.numChunks = header.chunks;
+    this.chunks = buf(header.chunks * (CHUNK_FLOATS + 1) * 4);
+    d.queue.writeBuffer(this.chunks, header.chunks * CHUNK_FLOATS * 4,
+      new Float32Array(header.chunks).fill(1e9));
+    this.semantic = buf(16); // no search data yet: K = 0
     this.codebook = buf(header.codebook.byteLength);
     if (header.codebook.byteLength) d.queue.writeBuffer(this.codebook, 0, header.codebook);
     this.splats = buf(n * 32);
@@ -132,7 +138,7 @@ export class SplatRenderer {
     this.preprocessBG = d.createBindGroup({
       layout: this.preprocessPipe.getBindGroupLayout(0),
       entries: [
-        this.uniforms, this.packed, this.chunks, this.chunkTime, this.codebook,
+        this.uniforms, this.packed, this.chunks, this.semantic, this.codebook,
         this.splats, this.keys[0], this.vals[0], this.info,
       ].map((buffer, binding) => ({ binding, resource: { buffer } })),
     });
@@ -205,13 +211,42 @@ export class SplatRenderer {
     });
   }
 
+  /**
+   * Attach per-splat semantic codes (one u16 per file slot). Scores for each code are
+   * written separately with setScores, so a new query never re-uploads the codes.
+   */
+  setSemantic(codes: Uint16Array, numCodes: number) {
+    const words = new Uint32Array(1 + numCodes + Math.ceil(codes.length / 2));
+    words[0] = numCodes;
+    const packed = new Uint16Array(words.buffer, (1 + numCodes) * 4, codes.length);
+    packed.set(codes);
+    this.semantic.destroy();
+    this.semantic = this.device.createBuffer({
+      size: words.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.device.queue.writeBuffer(this.semantic, 0, words);
+    this.preprocessBG = this.device.createBindGroup({
+      layout: this.preprocessPipe.getBindGroupLayout(0),
+      entries: [
+        this.uniforms, this.packed, this.chunks, this.semantic, this.codebook,
+        this.splats, this.keys[0], this.vals[0], this.info,
+      ].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
+  }
+
+  setScores(scores: Float32Array<ArrayBuffer>) {
+    this.device.queue.writeBuffer(this.semantic, 4, scores);
+  }
+
   /** Upload streamed chunks: headers (18 floats each) and packed splat words. */
   upload(firstChunk: number, headers: Float32Array<ArrayBuffer>, words: Uint32Array<ArrayBuffer>, time: number) {
     const q = this.device.queue;
     const count = headers.length / CHUNK_FLOATS;
     q.writeBuffer(this.chunks, firstChunk * CHUNK_FLOATS * 4, headers);
     q.writeBuffer(this.packed, firstChunk * CHUNK * SPLAT_WORDS * 4, words);
-    q.writeBuffer(this.chunkTime, firstChunk * 4, new Float32Array(count).fill(time));
+    q.writeBuffer(this.chunks, (this.numChunks * CHUNK_FLOATS + firstChunk) * 4,
+      new Float32Array(count).fill(time));
     this.loaded = Math.max(this.loaded, (firstChunk + count) * CHUNK);
   }
 
@@ -232,6 +267,8 @@ export class SplatRenderer {
     f[30] = p.far;
     f[31] = p.splatScale;
     f.set(p.depthRange, 32);
+    f[34] = p.searchMix ?? 0;
+    f[35] = p.searchThreshold ?? 0.55;
     d.queue.writeBuffer(this.uniforms, 0, this.uniformData);
 
     const enc = d.createCommandEncoder();
@@ -345,7 +382,7 @@ export class SplatRenderer {
   }
 
   destroy() {
-    for (const b of [this.packed, this.chunks, this.chunkTime, this.codebook, this.splats,
+    for (const b of [this.packed, this.chunks, this.semantic, this.codebook, this.splats,
       ...this.keys, ...this.vals, this.hist, this.sums, this.info, this.indirect, ...this.passParams]) {
       b?.destroy();
     }

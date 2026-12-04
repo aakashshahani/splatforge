@@ -2,6 +2,7 @@ import "./style.css";
 import { cameraCenter, Controls, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
 import { loadScene } from "./loader";
 import { SplatRenderer } from "./renderer";
+import { SceneSearch, textEncoder } from "./semantic";
 
 interface SceneEntry {
   id: string;
@@ -21,6 +22,7 @@ interface Manifest {
   cameras: CaptureCamera[];
   facts: [string, string, string?][];
   credit: string;
+  searchable?: boolean;
 }
 
 const $ = <T extends Element>(sel: string) => document.querySelector(sel) as T;
@@ -118,6 +120,7 @@ async function main() {
   let abort: AbortController | null = null;
   let start = performance.now();
   let fovY = 0.9;
+  let currentId = "";
 
   const stopTour = () => {
     if (!touring || !tour || !controls) return;
@@ -132,6 +135,7 @@ async function main() {
   });
 
   async function open(id: string) {
+    currentId = id;
     abort?.abort();
     abort = new AbortController();
     for (const b of nav.querySelectorAll<HTMLButtonElement>("button")) {
@@ -167,6 +171,7 @@ async function main() {
           onHeader: (h) => {
             renderer.destroy();
             renderer.allocate(h);
+            showSearch(m, id);
           },
           onChunks: (first, headers, words) => {
             renderer.upload(first, headers, words, (performance.now() - start) / 1000);
@@ -207,6 +212,109 @@ async function main() {
     $<HTMLElement>("#credit").textContent = m.credit;
     document.title = `splatforge: ${m.title}`;
   }
+
+  // ---- text search ----
+  const searchBox = $<HTMLElement>(".search");
+  const searchForm = $<HTMLFormElement>(".search-form");
+  const searchInput = $<HTMLInputElement>("#search-input");
+  const searchClear = $<HTMLButtonElement>(".search-clear");
+  const chipsEl = $<HTMLElement>(".chips");
+  const searchStatus = $<HTMLElement>(".search-status");
+  let search: SceneSearch | null = null;
+  let searchLoading: Promise<SceneSearch> | null = null;
+  let searchTarget = 0; // 0 or 1, eased toward every frame
+  let searchMix = 0;
+  let searchThreshold = 0.55;
+  let searchToken = 0;
+
+  const setChipPressed = (label: string | null) => {
+    for (const b of chipsEl.querySelectorAll("button")) {
+      b.setAttribute("aria-pressed", String(b.textContent === label));
+    }
+  };
+  const clearSearch = () => {
+    searchToken++;
+    searchTarget = 0;
+    searchInput.value = "";
+    searchClear.hidden = true;
+    searchStatus.textContent = "";
+    setChipPressed(null);
+  };
+  const ensureSearch = (id: string) => {
+    searchLoading ??= SceneSearch.load(`${base}scenes/${id}`).then((s) => {
+      search = s;
+      renderer.setSemantic(s.codes, s.numCodes);
+      searchThreshold = s.threshold;
+      return s;
+    });
+    return searchLoading;
+  };
+  const runQuery = async (label: string, embedding: () => Promise<ArrayLike<number>>) => {
+    const token = ++searchToken;
+    searchClear.hidden = false;
+    setChipPressed(label);
+    try {
+      const s = await ensureSearch(currentId);
+      const q = await embedding();
+      if (token !== searchToken) return;
+      const r = s.score(q);
+      renderer.setScores(r.scores);
+      searchTarget = 1;
+      searchStatus.textContent =
+        r.best < s.threshold
+          ? `Nothing in this scene clearly matches “${label}”.`
+          : `Highlighting “${label}”`;
+    } catch (e) {
+      if (token !== searchToken) return;
+      console.error(e);
+      searchStatus.textContent = "Search could not load. Check your connection and try again.";
+    }
+  };
+  searchForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = searchInput.value.trim();
+    if (!text) return clearSearch();
+    const chip = search?.suggestions.find((c) => c.label.toLowerCase() === text.toLowerCase());
+    if (chip) return void runQuery(chip.label, async () => chip.embedding);
+    runQuery(text, async () => {
+      const embed = await textEncoder((f) => {
+        searchStatus.textContent = `Loading the language model, ${Math.round(f * 100)}%`;
+      });
+      searchStatus.textContent = "Searching…";
+      return embed(text);
+    });
+  });
+  searchInput.addEventListener("input", () => (searchClear.hidden = !searchInput.value));
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      clearSearch();
+      searchInput.blur();
+    }
+  });
+  searchClear.addEventListener("click", clearSearch);
+
+  const showSearch = async (m: Manifest, id: string) => {
+    clearSearch();
+    search = null;
+    searchLoading = null;
+    searchMix = 0;
+    chipsEl.replaceChildren();
+    searchBox.hidden = !m.searchable;
+    if (!m.searchable) return;
+    const s = await ensureSearch(id);
+    if (id !== currentId) return;
+    for (const c of s.suggestions) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = c.label;
+      b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", () => {
+        searchInput.value = c.label;
+        runQuery(c.label, async () => c.embedding);
+      });
+      chipsEl.append(b);
+    }
+  };
 
   // ---- frame loop ----
   const resize = () => {
@@ -276,10 +384,14 @@ async function main() {
           far: manifest.far,
           splatScale: 1,
           depthRange: manifest.depth_range,
+          searchMix,
+          searchThreshold,
         },
         BACKGROUND,
       );
     }
+    searchMix += (searchTarget - searchMix) * Math.min(1, dt * 6);
+    if (Math.abs(searchTarget - searchMix) < 0.002) searchMix = searchTarget;
     fpsAccum += dt;
     fpsFrames++;
     statTimer += dt;

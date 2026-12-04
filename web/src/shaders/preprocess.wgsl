@@ -16,6 +16,8 @@ struct Uniforms {
   far: f32,
   splat_scale: f32,
   depth_range: vec2f,     // colormap range for the depth view
+  search_mix: f32,        // 0 = normal view, 1 = search highlighting fully on
+  search_threshold: f32,  // relevancy at which a splat counts as a match
 };
 
 struct Splat2D {
@@ -34,8 +36,10 @@ struct Info {
 
 @group(0) @binding(0) var<uniform> U: Uniforms;
 @group(0) @binding(1) var<storage, read> packed: array<u32>;
+// per chunk: 18 floats of quantization ranges, then (after all chunks) one arrival time each
 @group(0) @binding(2) var<storage, read> chunks: array<f32>;
-@group(0) @binding(3) var<storage, read> chunk_time: array<f32>;
+// [0] = number of codes K; [1..=K] relevancy per code (f32 bits); then u16 code per splat
+@group(0) @binding(3) var<storage, read> semantic: array<u32>;
 @group(0) @binding(4) var<storage, read> codebook: array<f32>;
 @group(0) @binding(5) var<storage, read_write> splats: array<Splat2D>;
 @group(0) @binding(6) var<storage, read_write> keys: array<u32>;
@@ -132,7 +136,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   var opacity = f32(w3 >> 24u) / 255.0;
   // each chunk fades in as it arrives
-  opacity *= smoothstep(0.0, 0.9, U.time - chunk_time[c]);
+  let num_chunks = arrayLength(&chunks) / 19u;
+  opacity *= smoothstep(0.0, 0.9, U.time - chunks[num_chunks * 18u + c]);
   if (opacity < 1.0 / 255.0) { return; }
 
   let plo = vec3f(chunks[h], chunks[h + 1u], chunks[h + 2u]);
@@ -187,6 +192,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let dc = clo + cq * (chi - clo);
   let dir = normalize(pos - U.campos);
   var color = max(sh_color(dc, w2 >> 16u, dir), vec3f(0.0));
+
+  // text search: matches glow, everything else fades back
+  let num_codes = semantic[0];
+  if (U.search_mix > 0.0 && num_codes > 0u) {
+    let word = semantic[1u + num_codes + (i >> 1u)];
+    let code = min((word >> ((i & 1u) * 16u)) & 0xffffu, num_codes - 1u);
+    let score = bitcast<f32>(semantic[1u + code]);
+    let hit = smoothstep(U.search_threshold, U.search_threshold + 0.05, score);
+    let gray = vec3f(dot(color, vec3f(0.299, 0.587, 0.114)));
+    let faded = gray * 0.32;
+    let glow = mix(color, vec3f(0.949, 0.694, 0.204), 0.45) * 1.2;
+    color = mix(color, mix(faded, glow, hit), U.search_mix);
+    opacity *= mix(1.0, mix(0.3, 1.0, hit), U.search_mix);
+  }
 
   var axis1 = v1 * sqrt(l1);
   var axis2 = v2 * sqrt(l2);
