@@ -165,12 +165,13 @@ class Segmenter:
 
     @torch.no_grad()
     def masks(self, image: torch.Tensor, min_area: float = 0.002,
-              max_side: int = 512) -> torch.Tensor:
+              max_side: int = 512, full_res: bool = True) -> torch.Tensor:
         """image: (H, W, 3) uint8 -> (M, H, W) bool masks, smallest first.
 
         SAM runs on a copy no larger than max_side (it works at 1024 internally anyway,
-        and full-size mask post-processing dominates time and memory); masks are scaled
-        back up with nearest-neighbour sampling.
+        and full-size mask post-processing dominates time and memory). With full_res the
+        masks are scaled back up with nearest-neighbour sampling; otherwise they are
+        returned at the reduced size (see upsample_masks).
         """
         from PIL import Image
 
@@ -184,11 +185,20 @@ class Segmenter:
         if not masks:
             return torch.zeros(0, H, W, dtype=torch.bool)
         m = torch.stack(masks).bool()
-        if m.shape[1:] != (H, W):
-            m = F.interpolate(m[:, None].float(), size=(H, W), mode="nearest")[:, 0].bool()
+        if full_res:
+            m = upsample_masks(m, H, W)
         area = m.flatten(1).float().mean(1)
         m = m[area >= min_area]
         return m[torch.argsort(m.flatten(1).sum(1))]
+
+
+def upsample_masks(m: torch.Tensor, H: int, W: int) -> torch.Tensor:
+    """Nearest-neighbour resize of (M, h, w) bool masks to (M, H, W)."""
+    if len(m) == 0:
+        return torch.zeros(0, H, W, dtype=torch.bool, device=m.device)
+    if m.shape[1:] == (H, W):
+        return m
+    return F.interpolate(m[:, None].float(), size=(H, W), mode="nearest")[:, 0].bool()
 
 
 @torch.no_grad()

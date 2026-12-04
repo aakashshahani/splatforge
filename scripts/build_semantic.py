@@ -61,21 +61,34 @@ def main():
         cams, imgs = cams[::step][: args.max_views], imgs[::step][: args.max_views]
 
     t0 = time.time()
-    clip = semantic.Clip()
-    segmenter = semantic.Segmenter() if args.masks else None
+    # phase 1: object masks for every photo, with SAM alone on the GPU (kept small, on CPU)
+    small_masks = {}
+    if args.masks:
+        segmenter = semantic.Segmenter()
+        for i, img in enumerate(imgs):
+            small_masks[i] = segmenter.masks(img, full_res=False).cpu()
+            if i % 40 == 0:
+                print(f"  masks {i + 1}/{len(imgs)} ({time.time() - t0:.0f}s)", flush=True)
+        segmenter = None
+        gc.collect()
+        torch.cuda.empty_cache()
 
-    def features(img):
+    # phase 2: CLIP features, with CLIP alone on the GPU
+    clip = semantic.Clip()
+
+    def features_of(i):
+        img = imgs[i]
         f = semantic.dense_features(img, clip, down=args.down)
-        if segmenter is not None:
-            masked, covered = semantic.mask_features(img, segmenter.masks(img), clip,
-                                                     down=args.down)
+        if args.masks:
+            m = semantic.upsample_masks(small_masks[i].to(clip.device), *img.shape[:2])
+            masked, covered = semantic.mask_features(img, m, clip, down=args.down)
             f = semantic.combine(f, masked, covered)
         return f
 
     # PCA basis from a spread-out subset of views; their full features are kept so
     # every photo is only processed once
     pick = np.linspace(0, len(imgs) - 1, min(args.pca_views, len(imgs))).round().astype(int)
-    full = {int(i): features(imgs[i]) for i in pick}
+    full = {int(i): features_of(int(i)) for i in pick}
     sample = torch.cat([f.reshape(-1, 512)[torch.randperm(f.shape[0] * f.shape[1])[:4000]]
                         for f in full.values()])
     mean, basis = semantic.fit_pca(sample, args.pca)
@@ -84,14 +97,15 @@ def main():
           flush=True)
 
     maps = []
-    for i, img in enumerate(imgs):
-        f = full.pop(i) if i in full else features(img)
+    for i in range(len(imgs)):
+        f = full.pop(i) if i in full else features_of(i)
         maps.append(((f - mean) @ basis.T).half().cpu())
         if i % 20 == 0:
             print(f"  features {i + 1}/{len(imgs)} ({time.time() - t0:.0f}s)", flush=True)
     text_neg = clip.texts(semantic.CANONICAL_NEGATIVES)
     text_vocab = clip.texts(VOCAB)
-    clip = segmenter = None  # free GPU memory before lifting
+    clip = None  # free GPU memory before lifting
+    small_masks.clear()
     gc.collect()
     torch.cuda.empty_cache()
 
