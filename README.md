@@ -92,6 +92,7 @@ per-scene results from Tables 7 and 8 of
 | Truck <sub>Tanks and Temples</sub> | **25.46** | **0.886** | 0.176 | 25.19 | 0.879 | 121 min | 1.87M | 35.3 MB |
 | Train <sub>Tanks and Temples</sub> | **21.99** | **0.821** | 0.242 | 21.10 | 0.802 | 94 min | 0.96M | 18.4 MB |
 | Playroom <sub>Deep Blending</sub> | **30.25** | **0.910** | 0.313 | 30.04 | 0.906 | 137 min | 1.75M | 33.3 MB |
+| Dr Johnson <sub>Deep Blending</sub> | **29.31** | **0.905** | 0.320 | 28.77 | 0.899 | 145 min | 1.72M | 32.7 MB |
 <!-- results:end -->
 
 On Truck it lands a little above the paper, on a GPU with a twelfth of the memory.
