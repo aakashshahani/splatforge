@@ -397,8 +397,3 @@ std::vector<torch::Tensor> rasterize_backward(
 
   return {d_xy, d_conics, d_colors, d_opac, d_depths};
 }
-
-PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
-  m.def("rasterize_forward", &rasterize_forward, "splat rasterizer, forward");
-  m.def("rasterize_backward", &rasterize_backward, "splat rasterizer, backward");
-}

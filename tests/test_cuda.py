@@ -85,3 +85,64 @@ def test_empty_scene_is_background():
     rgb, acc, depth = cuda.rasterize(p.means2d, p.conics, colors, opac, p.depths, radii, 32, 32, bg)
     torch.testing.assert_close(rgb, bg.expand(32, 32, 3))
     assert acc.abs().max() == 0 and depth.abs().max() == 0
+
+
+def _rotated_camera(width, height, dev="cuda"):
+    from splatforge.colmap import qvec_to_rotmat
+    from splatforge.scene import Camera
+
+    R = torch.tensor(qvec_to_rotmat([0.95, 0.1, -0.2, 0.15]), dtype=torch.float32)
+    return Camera(
+        R=R, t=torch.tensor([0.3, -0.2, 0.5]), fx=0.9 * width, fy=0.85 * width,
+        cx=width / 2 + 1.3, cy=height / 2 - 0.7, width=width, height=height,
+    ).to(dev)
+
+
+def _random_gaussians(n, seed, dev="cuda"):
+    g = torch.Generator().manual_seed(seed)
+    means = torch.randn(n, 3, generator=g) * torch.tensor([2.0, 1.5, 1.0]) + torch.tensor(
+        [0.0, 0.0, 3.0]
+    )
+    means[: n // 20, 2] = -2.0  # a few behind the camera
+    return dict(
+        means=means.to(dev),
+        scales=(torch.rand(n, 3, generator=g) * 0.25 + 0.02).to(dev),
+        quats=torch.randn(n, 4, generator=g).to(dev),
+        opacities=(torch.rand(n, generator=g) * 0.9 + 0.05).to(dev),
+        sh=(torch.randn(n, 16, 3, generator=g) * 0.4).to(dev),
+    )
+
+
+@pytest.mark.parametrize("degree", [0, 1, 2, 3])
+def test_fused_render_matches_reference(degree):
+    from splatforge import cuda
+
+    width, height = 72, 56
+    cam = _rotated_camera(width, height)
+    params = _random_gaussians(800, seed=degree)
+    bg = torch.tensor([0.1, 0.4, 0.7], device="cuda")
+
+    results = []
+    for render_params in (render_ref.render_params, cuda.render_params):
+        leaves = {k: v.clone().requires_grad_() for k, v in params.items()}
+        out = render_params(
+            leaves["means"], leaves["scales"], leaves["quats"], leaves["opacities"],
+            leaves["sh"], cam, bg, degree,
+        )
+        g = torch.Generator(device="cuda").manual_seed(7)
+        loss = sum((out[k] * torch.randn(out[k].shape, generator=g, device="cuda")).sum()
+                   for k in ("rgb", "alpha", "depth"))
+        grads = torch.autograd.grad(loss, list(leaves.values()))
+        results.append((out, dict(zip(leaves, grads))))
+
+    (o1, g1), (o2, g2) = results
+    assert (o1["radii"] == o2["radii"]).all()
+    assert (o1["radii"] > 0).sum() > 300
+    vis = o1["radii"] > 0  # culled splats have no defined screen position
+    torch.testing.assert_close(o2["means2d"][vis], o1["means2d"][vis], atol=1e-3, rtol=1e-5)
+    for k in ("rgb", "alpha", "depth"):
+        torch.testing.assert_close(o2[k], o1[k], atol=5e-5, rtol=1e-4)
+    for k in params:
+        scale = g1[k].abs().max().clamp_min(1e-6)
+        err = ((g2[k] - g1[k]).abs().max() / scale).item()
+        assert err < 5e-3, f"{k}: max relative error {err:.2e}"
