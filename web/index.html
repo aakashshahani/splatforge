@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>splatforge</title>
+    <meta name="description" content="Photoreal 3D scenes rendered live in your browser with a from-scratch Gaussian splatting renderer." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='16' rx='13' ry='7' transform='rotate(-30 16 16)' fill='%23F2B134' opacity='.9'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="3D scene. Drag to look around."></canvas>
+
+    <div class="progress" aria-hidden="true"><span></span></div>
+
+    <header class="top">
+      <a class="brand" href="https://github.com/aakashshahani/splatforge">splatforge</a>
+      <nav class="scenes" aria-label="Scenes"></nav>
+    </header>
+
+    <p class="hint">Drag to look around, scroll to zoom, right-drag to pan, WASD to fly</p>
+
+    <footer class="bottom">
+      <dl class="stats">
+        <div><dt>Splats</dt><dd id="stat-splats">0</dd></div>
+        <div><dt>On screen</dt><dd id="stat-visible">0</dd></div>
+        <div><dt>Frame rate</dt><dd id="stat-fps">0</dd></div>
+      </dl>
+      <div class="modes" role="radiogroup" aria-label="View">
+        <button role="radio" aria-checked="true" data-mode="0">Splats</button>
+        <button role="radio" aria-checked="false" data-mode="1">Ellipsoids</button>
+        <button role="radio" aria-checked="false" data-mode="2">Centers</button>
+        <button role="radio" aria-checked="false" data-mode="3">Depth</button>
+      </div>
+      <div class="actions">
+        <button class="tour" hidden>Resume tour</button>
+        <button class="about-toggle" aria-expanded="false" aria-controls="about">How this was made</button>
+      </div>
+    </footer>
+
+    <aside id="about" class="about" hidden>
+      <button class="close" aria-label="Close">×</button>
+      <h1 id="about-title">Truck</h1>
+      <p class="lede">
+        This scene is a cloud of about <span data-k="splats-words">two million</span> small,
+        semi-transparent, colored blobs, fit to a set of photos until any new view of them looks
+        like a photo too. The training code, the CUDA kernels it runs on, and the WebGPU renderer
+        drawing this page were all written from scratch, and the scene was trained on a 4&nbsp;GB
+        laptop GPU.
+      </p>
+      <dl class="facts"></dl>
+      <h2>What happens every frame</h2>
+      <p>
+        A compute shader decodes and projects every splat to a screen-space ellipse with its
+        view-dependent color. A radix sort, also on the GPU, orders them by depth, and they are
+        blended back to front. The view modes above show the pieces: Ellipsoids draws each splat
+        as a solid disc, Centers shows where they sit, and Depth colors them by distance.
+      </p>
+      <p class="links">
+        <a href="https://github.com/aakashshahani/splatforge">Read the source on GitHub</a>
+      </p>
+      <p class="credit" id="credit"></p>
+    </aside>
+
+    <div class="fallback" hidden>
+      <h1>This viewer needs WebGPU</h1>
+      <p>
+        It runs in current Chrome and Edge on desktop and Android, and in Safari 26 or later. In
+        Firefox, WebGPU is on by default on Windows.
+      </p>
+      <p class="fallback-detail"></p>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

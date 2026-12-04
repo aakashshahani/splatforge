@@ -1,0 +1,312 @@
+import preprocessSrc from "./shaders/preprocess.wgsl?raw";
+import renderSrc from "./shaders/render.wgsl?raw";
+import sortSrc from "./shaders/sort.wgsl?raw";
+import type { SceneHeader } from "./loader";
+
+export const SPLAT_WORDS = 5;
+export const CHUNK = 256;
+const CHUNK_FLOATS = 18;
+
+export interface FrameParams {
+  view: Float32Array<ArrayBuffer>; // 16 floats, column-major world -> camera
+  campos: [number, number, number];
+  focal: [number, number];
+  principal: [number, number];
+  viewport: [number, number];
+  shDegree: number;
+  mode: number;
+  time: number;
+  near: number;
+  far: number;
+  splatScale: number;
+}
+
+/** GPU-driven splat renderer: preprocess -> radix sort -> instanced draw, every frame. */
+export class SplatRenderer {
+  private device: GPUDevice;
+  private context: GPUCanvasContext;
+  private format: GPUTextureFormat;
+
+  private uniforms: GPUBuffer;
+  private packed!: GPUBuffer;
+  private chunks!: GPUBuffer;
+  private chunkTime!: GPUBuffer;
+  private codebook!: GPUBuffer;
+  private splats!: GPUBuffer;
+  private keys: GPUBuffer[] = [];
+  private vals: GPUBuffer[] = [];
+  private hist!: GPUBuffer;
+  private sums!: GPUBuffer;
+  private info!: GPUBuffer;
+  private indirect!: GPUBuffer;
+  private passParams: GPUBuffer[] = [];
+
+  private preprocessPipe!: GPUComputePipeline;
+  private sortPipes!: Record<string, GPUComputePipeline>;
+  private renderPipe!: GPURenderPipeline;
+  private preprocessBG!: GPUBindGroup;
+  private sortBG!: Record<string, GPUBindGroup[]>;
+  private passBG!: GPUBindGroup[][];
+  private renderBG!: GPUBindGroup;
+
+  capacity = 0;
+  loaded = 0;
+  private uniformData = new ArrayBuffer(160);
+
+  constructor(device: GPUDevice, context: GPUCanvasContext, format: GPUTextureFormat) {
+    this.device = device;
+    this.context = context;
+    this.format = format;
+    this.uniforms = device.createBuffer({
+      size: this.uniformData.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+  }
+
+  static async create(canvas: HTMLCanvasElement): Promise<SplatRenderer> {
+    if (!("gpu" in navigator)) throw new Error("no-webgpu");
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+    if (!adapter) throw new Error("no-adapter");
+    const device = await adapter.requestDevice({
+      requiredLimits: {
+        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+        maxBufferSize: adapter.limits.maxBufferSize,
+        maxStorageBuffersPerShaderStage: Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage),
+      },
+    });
+    const context = canvas.getContext("webgpu");
+    if (!context) throw new Error("no-context");
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({ device, format, alphaMode: "opaque" });
+    return new SplatRenderer(device, context, format);
+  }
+
+  get maxSplats(): number {
+    // the largest per-splat storage buffer is the 32-byte screen-space record
+    return Math.floor(this.device.limits.maxStorageBufferBindingSize / 32);
+  }
+
+  /** Allocate everything for a scene once its header is known. */
+  allocate(header: SceneHeader) {
+    const d = this.device;
+    const n = header.chunks * CHUNK;
+    if (n > this.maxSplats) throw new Error("too-big");
+    this.capacity = n;
+    this.loaded = 0;
+    const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+    const buf = (size: number, usage = storage) =>
+      d.createBuffer({ size: Math.max(16, Math.ceil(size / 4) * 4), usage });
+
+    this.packed = buf(n * SPLAT_WORDS * 4);
+    this.chunks = buf(header.chunks * CHUNK_FLOATS * 4);
+    this.chunkTime = buf(header.chunks * 4);
+    d.queue.writeBuffer(this.chunkTime, 0, new Float32Array(header.chunks).fill(1e9));
+    this.codebook = buf(header.codebook.byteLength);
+    if (header.codebook.byteLength) d.queue.writeBuffer(this.codebook, 0, header.codebook);
+    this.splats = buf(n * 32);
+    this.keys = [buf(n * 4), buf(n * 4)];
+    this.vals = [buf(n * 4), buf(n * 4)];
+    const blocks = Math.ceil(n / 1024);
+    this.hist = buf(blocks * 256 * 4);
+    this.sums = buf(1024 * 4);
+    this.info = buf(16, storage | GPUBufferUsage.COPY_SRC);
+    this.indirect = buf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
+    this.passParams = [0, 8].map((shift) => {
+      const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      d.queue.writeBuffer(b, 0, new Uint32Array([shift, 0, 0, 0]));
+      return b;
+    });
+
+    this.buildPipelines(header.restDim);
+  }
+
+  private buildPipelines(restDim: number) {
+    const d = this.device;
+    const pre = d.createShaderModule({ code: preprocessSrc, label: "preprocess" });
+    this.preprocessPipe = d.createComputePipeline({
+      layout: "auto",
+      compute: { module: pre, entryPoint: "main", constants: { CODEBOOK_STRIDE: restDim } },
+    });
+    this.preprocessBG = d.createBindGroup({
+      layout: this.preprocessPipe.getBindGroupLayout(0),
+      entries: [
+        this.uniforms, this.packed, this.chunks, this.chunkTime, this.codebook,
+        this.splats, this.keys[0], this.vals[0], this.info,
+      ].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
+
+    const sort = d.createShaderModule({ code: sortSrc, label: "sort" });
+    const names = ["setup", "histogram", "scan_local", "scan_sums", "scan_add", "scatter"];
+    this.sortPipes = Object.fromEntries(
+      names.map((entryPoint) => [
+        entryPoint,
+        d.createComputePipeline({ layout: "auto", compute: { module: sort, entryPoint } }),
+      ]),
+    );
+    // bindings each entry point uses (auto layouts only contain those)
+    const uses: Record<string, number[]> = {
+      setup: [0, 7],
+      histogram: [0, 1, 5],
+      scan_local: [0, 5, 6],
+      scan_sums: [0, 6],
+      scan_add: [0, 5, 6],
+      scatter: [0, 1, 2, 3, 4, 5],
+    };
+    // ping-pong: pass 0 reads A writes B, pass 1 reads B writes A
+    this.sortBG = {};
+    for (const name of names) {
+      this.sortBG[name] = [0, 1].map((p) => {
+        const res: Record<number, GPUBuffer> = {
+          0: this.info, 1: this.keys[p], 2: this.vals[p], 3: this.keys[1 - p],
+          4: this.vals[1 - p], 5: this.hist, 6: this.sums, 7: this.indirect,
+        };
+        return d.createBindGroup({
+          layout: this.sortPipes[name].getBindGroupLayout(0),
+          entries: uses[name].map((binding) => ({ binding, resource: { buffer: res[binding] } })),
+        });
+      });
+    }
+    this.passBG = ["histogram", "scatter"].map((name) =>
+      this.passParams.map((buffer) =>
+        d.createBindGroup({
+          layout: this.sortPipes[name].getBindGroupLayout(1),
+          entries: [{ binding: 0, resource: { buffer } }],
+        }),
+      ),
+    );
+
+    const rmod = d.createShaderModule({ code: renderSrc, label: "render" });
+    this.renderPipe = d.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: rmod, entryPoint: "vs" },
+      fragment: {
+        module: rmod,
+        entryPoint: "fs",
+        targets: [
+          {
+            format: this.format,
+            blend: {
+              color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            },
+          },
+        ],
+      },
+      primitive: { topology: "triangle-strip" },
+    });
+    this.renderBG = d.createBindGroup({
+      layout: this.renderPipe.getBindGroupLayout(0),
+      entries: [this.uniforms, this.splats, this.vals[0], this.info].map((buffer, binding) => ({
+        binding,
+        resource: { buffer },
+      })),
+    });
+  }
+
+  /** Upload streamed chunks: headers (18 floats each) and packed splat words. */
+  upload(firstChunk: number, headers: Float32Array<ArrayBuffer>, words: Uint32Array<ArrayBuffer>, time: number) {
+    const q = this.device.queue;
+    const count = headers.length / CHUNK_FLOATS;
+    q.writeBuffer(this.chunks, firstChunk * CHUNK_FLOATS * 4, headers);
+    q.writeBuffer(this.packed, firstChunk * CHUNK * SPLAT_WORDS * 4, words);
+    q.writeBuffer(this.chunkTime, firstChunk * 4, new Float32Array(count).fill(time));
+    this.loaded = Math.max(this.loaded, (firstChunk + count) * CHUNK);
+  }
+
+  frame(p: FrameParams, background: [number, number, number]) {
+    const d = this.device;
+    const f = new Float32Array(this.uniformData);
+    const u = new Uint32Array(this.uniformData);
+    f.set(p.view, 0);
+    f.set(p.campos, 16);
+    u[19] = this.loaded;
+    f.set(p.focal, 20);
+    f.set(p.principal, 22);
+    f.set(p.viewport, 24);
+    u[26] = p.shDegree;
+    u[27] = p.mode;
+    f[28] = p.time;
+    f[29] = p.near;
+    f[30] = p.far;
+    f[31] = p.splatScale;
+    d.queue.writeBuffer(this.uniforms, 0, this.uniformData);
+
+    const enc = d.createCommandEncoder();
+    if (this.info) enc.clearBuffer(this.info);
+    if (this.loaded > 0) {
+      const pass = enc.beginComputePass();
+      pass.setPipeline(this.preprocessPipe);
+      pass.setBindGroup(0, this.preprocessBG);
+      pass.dispatchWorkgroups(Math.ceil(this.loaded / 256));
+
+      pass.setPipeline(this.sortPipes.setup);
+      pass.setBindGroup(0, this.sortBG.setup[0]);
+      pass.dispatchWorkgroups(1);
+
+      for (let p2 = 0; p2 < 2; p2++) {
+        pass.setPipeline(this.sortPipes.histogram);
+        pass.setBindGroup(0, this.sortBG.histogram[p2]);
+        pass.setBindGroup(1, this.passBG[0][p2]);
+        pass.dispatchWorkgroupsIndirect(this.indirect, 0);
+
+        pass.setPipeline(this.sortPipes.scan_local);
+        pass.setBindGroup(0, this.sortBG.scan_local[p2]);
+        pass.dispatchWorkgroupsIndirect(this.indirect, 12);
+        pass.setPipeline(this.sortPipes.scan_sums);
+        pass.setBindGroup(0, this.sortBG.scan_sums[p2]);
+        pass.dispatchWorkgroups(1);
+        pass.setPipeline(this.sortPipes.scan_add);
+        pass.setBindGroup(0, this.sortBG.scan_add[p2]);
+        pass.dispatchWorkgroupsIndirect(this.indirect, 12);
+
+        pass.setPipeline(this.sortPipes.scatter);
+        pass.setBindGroup(0, this.sortBG.scatter[p2]);
+        pass.setBindGroup(1, this.passBG[1][p2]);
+        pass.dispatchWorkgroupsIndirect(this.indirect, 0);
+      }
+      pass.end();
+    }
+
+    const view = this.context.getCurrentTexture().createView();
+    const rp = enc.beginRenderPass({
+      colorAttachments: [
+        {
+          view,
+          clearValue: { r: background[0], g: background[1], b: background[2], a: 1 },
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+    });
+    if (this.loaded > 0) {
+      rp.setPipeline(this.renderPipe);
+      rp.setBindGroup(0, this.renderBG);
+      rp.drawIndirect(this.indirect, 24);
+    }
+    rp.end();
+    d.queue.submit([enc.finish()]);
+  }
+
+  /** Number of splats that survived culling last frame (async, for the stats readout). */
+  async visibleCount(): Promise<number> {
+    const read = this.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.info, 0, read, 0, 16);
+    this.device.queue.submit([enc.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const n = new Uint32Array(read.getMappedRange())[0];
+    read.unmap();
+    read.destroy();
+    return n;
+  }
+
+  destroy() {
+    for (const b of [this.packed, this.chunks, this.chunkTime, this.codebook, this.splats,
+      ...this.keys, ...this.vals, this.hist, this.sums, this.info, this.indirect, ...this.passParams]) {
+      b?.destroy();
+    }
+  }
+}
