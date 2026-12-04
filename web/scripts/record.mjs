@@ -1,6 +1,6 @@
 // Capture a smooth fly-through along a scene's capture path, frame by frame.
 //
-//   node scripts/record.mjs http://localhost:5173/ truck out_dir [frames] [width] [height]
+//   node scripts/record.mjs http://localhost:5173/viewer.html truck out_dir [frames] [w] [h] [span] [start]
 //
 // Needs Chrome with WebGPU and `npm i -D puppeteer-core`. Set CHROME to the browser path.
 // The page is opened with ?record, which disables the animation loop; each frame renders
@@ -10,7 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 
-const [base, scene, outDir, frames = "150", w = "1280", h = "720", span = "0.35"] = process.argv.slice(2);
+const [base, scene, outDir, frames = "150", w = "1280", h = "720", span = "0.35", start = "0"] =
+  process.argv.slice(2);
+// SEARCH="umbrella,tree" switches the highlighted word evenly across the clip
+const searches = (process.env.SEARCH ?? "").split(",").filter(Boolean);
 const chrome =
   process.env.CHROME ??
   (process.platform === "win32"
@@ -34,7 +37,11 @@ for (let i = 0; i < n; i++) {
   // ease in and out along part of the loop
   const t = i / (n - 1);
   const eased = 0.5 - 0.5 * Math.cos(Math.PI * t);
-  await page.evaluate((f, W, H) => window.__splatforge.renderTour(f, W, H), eased * +span, +w, +h);
+  if (searches.length) {
+    const word = searches[Math.min(searches.length - 1, Math.floor(t * searches.length))];
+    await page.evaluate((s) => window.__splatforge.search(s), word);
+  }
+  await page.evaluate((f, W, H) => window.__splatforge.renderTour(f, W, H), +start + eased * +span, +w, +h);
   await page.screenshot({ path: path.join(outDir, `${String(i).padStart(4, "0")}.png`) });
 }
 await browser.close();

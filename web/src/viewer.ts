@@ -329,6 +329,16 @@ async function main() {
   const recording = new URLSearchParams(location.search).has("record");
   (window as unknown as Record<string, unknown>).__splatforge = {
     ready: () => !!manifest && renderer.loaded >= (manifest?.splats ?? Infinity),
+    /** highlight a suggestion by label (or clear with null) for recorded frames */
+    search: async (label: string | null) => {
+      if (!label) return void (searchTarget = 0);
+      const s = await ensureSearch(currentId);
+      const chip = s.suggestions.find((c) => c.label === label);
+      if (!chip) throw new Error(`no suggestion "${label}"`);
+      renderer.setScores(s.score(chip.embedding).scores);
+      searchTarget = 1;
+    },
+    suggestions: () => search?.suggestions.map((c) => c.label) ?? [],
     renderTour: async (fraction: number, w: number, h: number) => {
       if (!manifest || !tour) return;
       canvas.width = w;
@@ -340,6 +350,7 @@ async function main() {
           view: viewMatrix(pose), campos: pose.position, focal: [fy, fy], principal: [w / 2, h / 2],
           viewport: [w, h], shDegree: manifest.sh_degree, mode, time: 1e6, near: manifest.near,
           far: manifest.far, splatScale: 1, depthRange: manifest.depth_range,
+          searchMix: searchTarget, searchThreshold,
         },
         BACKGROUND,
       );
