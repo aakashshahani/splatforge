@@ -155,22 +155,37 @@ def relevancy(features: torch.Tensor, query: torch.Tensor, negatives: torch.Tens
 class Segmenter:
     """Automatic object masks from Segment Anything (via transformers' mask-generation)."""
 
-    def __init__(self, device="cuda", model="facebook/sam-vit-base", points_per_batch=64):
+    def __init__(self, device="cuda", model="facebook/sam-vit-base", points_per_batch=64,
+                 points_per_side=16):
         from transformers import pipeline
 
         self.pipe = pipeline("mask-generation", model=model, device=device,
                              points_per_batch=points_per_batch)
+        self.points_per_side = points_per_side
 
     @torch.no_grad()
-    def masks(self, image: torch.Tensor, min_area: float = 0.002) -> torch.Tensor:
-        """image: (H, W, 3) uint8 -> (M, H, W) bool masks, smallest first."""
+    def masks(self, image: torch.Tensor, min_area: float = 0.002,
+              max_side: int = 512) -> torch.Tensor:
+        """image: (H, W, 3) uint8 -> (M, H, W) bool masks, smallest first.
+
+        SAM runs on a copy no larger than max_side (it works at 1024 internally anyway,
+        and full-size mask post-processing dominates time and memory); masks are scaled
+        back up with nearest-neighbour sampling.
+        """
         from PIL import Image
 
-        out = self.pipe(Image.fromarray(image.cpu().numpy()), points_per_batch=64)
+        H, W = image.shape[:2]
+        pil = Image.fromarray(image.cpu().numpy())
+        if max(H, W) > max_side:
+            k = max_side / max(H, W)
+            pil = pil.resize((round(W * k), round(H * k)), Image.Resampling.BILINEAR)
+        out = self.pipe(pil, points_per_crop=self.points_per_side)
         masks = [torch.as_tensor(np_mask) for np_mask in out["masks"]]
         if not masks:
-            return torch.zeros(0, *image.shape[:2], dtype=torch.bool)
+            return torch.zeros(0, H, W, dtype=torch.bool)
         m = torch.stack(masks).bool()
+        if m.shape[1:] != (H, W):
+            m = F.interpolate(m[:, None].float(), size=(H, W), mode="nearest")[:, 0].bool()
         area = m.flatten(1).float().mean(1)
         m = m[area >= min_area]
         return m[torch.argsort(m.flatten(1).sum(1))]

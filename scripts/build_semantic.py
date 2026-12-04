@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--pca", type=int, default=64)
     ap.add_argument("--codebook", type=int, default=4096)
     ap.add_argument("--max-views", type=int, default=0)
-    ap.add_argument("--pca-views", type=int, default=24)
+    ap.add_argument("--pca-views", type=int, default=10)
     ap.add_argument("--no-masks", dest="masks", action="store_false",
                     help="skip Segment Anything masks (blurrier, about 2x faster)")
     ap.add_argument("--down", type=int, default=4, help="feature map cell size in pixels")
@@ -72,20 +72,20 @@ def main():
             f = semantic.combine(f, masked, covered)
         return f
 
-    # PCA basis from a spread-out subset of views
+    # PCA basis from a spread-out subset of views; their full features are kept so
+    # every photo is only processed once
     pick = np.linspace(0, len(imgs) - 1, min(args.pca_views, len(imgs))).round().astype(int)
-    sample = []
-    for i in pick:
-        f = features(imgs[i])
-        sample.append(f.reshape(-1, 512)[torch.randperm(f.shape[0] * f.shape[1])[:4000]])
-    mean, basis = semantic.fit_pca(torch.cat(sample), args.pca)
-    var = torch.cat(sample).sub(mean).matmul(basis.T).var(0).sum()
-    total = torch.cat(sample).var(0).sum()
-    print(f"pca: {args.pca} dims keep {100 * var / total:.1f}% of feature variance")
+    full = {int(i): features(imgs[i]) for i in pick}
+    sample = torch.cat([f.reshape(-1, 512)[torch.randperm(f.shape[0] * f.shape[1])[:4000]]
+                        for f in full.values()])
+    mean, basis = semantic.fit_pca(sample, args.pca)
+    var = sample.sub(mean).matmul(basis.T).var(0).sum()
+    print(f"pca: {args.pca} dims keep {100 * var / sample.var(0).sum():.1f}% of feature variance",
+          flush=True)
 
     maps = []
     for i, img in enumerate(imgs):
-        f = features(img)
+        f = full.pop(i) if i in full else features(img)
         maps.append(((f - mean) @ basis.T).half().cpu())
         if i % 20 == 0:
             print(f"  features {i + 1}/{len(imgs)} ({time.time() - t0:.0f}s)", flush=True)
