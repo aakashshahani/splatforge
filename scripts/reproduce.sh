@@ -13,6 +13,8 @@ source .venv/bin/activate
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 SCENES=${SCENES:-"tandt/truck tandt/train db/playroom db/drjohnson"}
+# a lower cap keeps the biggest scenes inside a 4 GB card (Dr Johnson ran out at 2.5M)
+MAX_GAUSSIANS=${MAX_GAUSSIANS:-2500000}
 declare -A TITLE=([truck]="Truck" [train]="Train" [playroom]="Playroom" [drjohnson]="Dr Johnson")
 
 log() { echo "[$(date '+%F %T')] $*"; }
@@ -27,7 +29,7 @@ for s in $SCENES; do
   fi
   log "$id: training"
   if ! python -u scripts/train.py "data/$s" --downscale 1 --iters 30000 --eval-every 7000 \
-      --timelapse-every 100 --max-gaussians 2500000 --out "outputs/$id" > "outputs/$id.log" 2>&1; then
+      --timelapse-every 100 --max-gaussians "$MAX_GAUSSIANS" --out "outputs/$id" > "outputs/$id.log" 2>&1; then
     log "$id: training FAILED (see outputs/$id.log)"
     continue
   fi
