@@ -146,3 +146,25 @@ def test_fused_render_matches_reference(degree):
         scale = g1[k].abs().max().clamp_min(1e-6)
         err = ((g2[k] - g1[k]).abs().max() / scale).item()
         assert err < 5e-3, f"{k}: max relative error {err:.2e}"
+
+
+def test_lifting_a_constant_feature_map_returns_it():
+    """Lifting averages features over each splat's pixels, so a constant map comes back."""
+    from splatforge import cuda
+    from splatforge.gaussians import Gaussians
+    from splatforge.semantic import lift
+
+    p = _random_gaussians(500, seed=11)
+    g = Gaussians(p["means"], p["scales"].log(), p["quats"], torch.logit(p["opacities"])[:, None],
+                  p["sh"][:, :1].contiguous(), p["sh"][:, 1:].contiguous())
+    g.active_sh_degree = 3
+    cam = _rotated_camera(64, 48)
+    value = torch.tensor([0.3, -1.2, 2.0, 0.7, 5.0], device="cuda")
+    fmap = value.expand(12, 16, 5).contiguous()
+    with torch.no_grad():
+        feat, weight = lift(g, [cam, cam], [fmap, fmap], cuda._load())
+    seen = weight > 1e-3
+    assert seen.sum() > 100
+    torch.testing.assert_close(feat[seen], value.expand(int(seen.sum()), 5), atol=1e-4, rtol=1e-4)
+    # splats that never touch a pixel get no weight
+    assert (weight[~seen] < 1e-3).all()
