@@ -11,6 +11,7 @@ canonical negatives for relevancy, and precomputed embeddings for suggested quer
 from __future__ import annotations
 
 import argparse
+import gc
 import gzip
 import json
 import struct
@@ -91,6 +92,7 @@ def main():
     text_neg = clip.texts(semantic.CANONICAL_NEGATIVES)
     text_vocab = clip.texts(VOCAB)
     clip = segmenter = None  # free GPU memory before lifting
+    gc.collect()
     torch.cuda.empty_cache()
 
     g = Gaussians.load_ply(run / "point_cloud.ply").cuda()
