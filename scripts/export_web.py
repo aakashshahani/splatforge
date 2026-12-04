@@ -109,6 +109,13 @@ def main():
         "depth_range": depth_range,
         "cameras": cam_list,
         "facts": facts,
+        "stats": {
+            "download_bytes": (out / "scene.sfg.gz").stat().st_size,
+            "ply_bytes": (run / "point_cloud.ply").stat().st_size,
+            "train_views": len(images) - n_test,
+            "test_views": n_test,
+            "train_seconds": final["seconds"],
+        },
         "credit": CREDITS.get(scene_dir.parent.name, ""),
     }
     (out / "manifest.json").write_text(json.dumps(manifest))

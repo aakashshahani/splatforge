@@ -1,0 +1,135 @@
+"""Build the story page's data and images from finished runs.
+
+    python scripts/export_site.py --hero truck --runs truck train playroom drjohnson
+
+Expects, for each run id, outputs/<id>/ with metrics.json (scripts/evaluate.py
+--save-renders) and a web export in web/public/scenes/<id>/ (scripts/export_web.py).
+Step-time numbers come from outputs/bench.json (scripts/bench_step.py).
+Writes web/public/story/data.json plus resized images under web/public/story/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+# Per-scene "Ours-30K" results from Kerbl et al. 2023, arXiv:2308.04079,
+# Table 7 (SSIM) and Table 8 (PSNR).
+PAPER = {
+    "truck": {"psnr": 25.187, "ssim": 0.879},
+    "train": {"psnr": 21.097, "ssim": 0.802},
+    "drjohnson": {"psnr": 28.766, "ssim": 0.899},
+    "playroom": {"psnr": 30.044, "ssim": 0.906},
+}
+DATASET = {"truck": "Tanks and Temples", "train": "Tanks and Temples",
+           "drjohnson": "Deep Blending", "playroom": "Deep Blending"}
+TITLES = {"truck": "Truck", "train": "Train", "drjohnson": "Dr Johnson", "playroom": "Playroom"}
+
+
+def save_jpg(im: Image.Image, path: Path, width: int, quality: int = 80):
+    h = round(im.height * width / im.width)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im.resize((width, h), Image.Resampling.LANCZOS).save(path, quality=quality, optimize=True,
+                                                         progressive=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--hero", default="truck")
+    ap.add_argument("--runs", nargs="+", default=["truck"])
+    ap.add_argument("--outputs", default="outputs")
+    ap.add_argument("--web", default="web/public")
+    ap.add_argument("--frames", type=int, default=80)
+    ap.add_argument("--compare-views", type=int, default=5)
+    args = ap.parse_args()
+
+    outputs, web = Path(args.outputs), Path(args.web)
+    story = web / "story"
+    if story.exists():
+        shutil.rmtree(story)
+    story.mkdir(parents=True)
+
+    results, manifests = [], {}
+    for rid in args.runs:
+        run = outputs / rid
+        metrics = json.loads((run / "metrics.json").read_text())["summary"]
+        log = json.loads((run / "log.json").read_text())
+        manifest = json.loads((web / "scenes" / rid / "manifest.json").read_text())
+        manifests[rid] = manifest
+        stats = manifest["stats"]
+        results.append({
+            "scene": TITLES.get(rid, rid), "dataset": DATASET.get(rid, ""),
+            "psnr": metrics["psnr"], "ssim": metrics["ssim"], "lpips": metrics["lpips"],
+            "paper_psnr": PAPER[rid]["psnr"], "paper_ssim": PAPER[rid]["ssim"],
+            "minutes": log[-1]["seconds"] / 60, "splats": manifest["splats"],
+            "mb": stats["download_bytes"] / 2**20,
+        })
+
+    hero_run = outputs / args.hero
+    hm = manifests[args.hero]
+    cfg = json.loads((hero_run / "config.json").read_text())
+
+    # training timelapse: log-spaced frames, since most change happens early
+    files = sorted((hero_run / "timelapse").glob("*.jpg"))
+    steps = np.array([int(f.stem) for f in files])
+    targets = np.geomspace(max(steps.min(), 1), steps.max(), args.frames)
+    picks = sorted({int(np.abs(steps - t).argmin()) for t in targets})
+    frames = []
+    for i in picks:
+        rel = f"story/{args.hero}/t/{steps[i]:06d}.jpg"
+        save_jpg(Image.open(files[i]).convert("RGB"), web / rel, 960, 78)
+        frames.append({"step": int(steps[i]), "src": rel})
+
+    # real vs rendered: evenly spaced held-out views, not hand-picked
+    per_view = json.loads((hero_run / "metrics.json").read_text())["per_view"]
+    idx = np.linspace(0, len(per_view) - 1, args.compare_views).round().astype(int)
+    compare = []
+    for i in sorted(set(idx.tolist())):
+        v = per_view[i]
+        stem = Path(v["name"]).stem
+        pair = Image.open(hero_run / "renders" / f"{stem}.png").convert("RGB")
+        w = pair.width // 2
+        photo, render = pair.crop((0, 0, w, pair.height)), pair.crop((w, 0, 2 * w, pair.height))
+        save_jpg(photo, web / f"story/{args.hero}/cmp/{stem}_photo.jpg", 1280, 86)
+        save_jpg(render, web / f"story/{args.hero}/cmp/{stem}_render.jpg", 1280, 86)
+        compare.append({"name": stem, "photo": f"story/{args.hero}/cmp/{stem}_photo.jpg",
+                        "render": f"story/{args.hero}/cmp/{stem}_render.jpg", "psnr": v["psnr"]})
+
+    bench = json.loads((outputs / "bench.json").read_text())
+    gpu = cfg.get("gpu") or bench.get("gpu", "GPU")
+    hero_res = results[args.runs.index(args.hero)]
+
+    data = {
+        "gpu": gpu,
+        "hero": {"scene": args.hero, "photos": hm["stats"]["train_views"], "splats": hm["splats"]},
+        "compression": hm["stats"]["ply_bytes"] / hm["stats"]["download_bytes"],
+        "timelapse": {
+            "frames": frames,
+            "caption": f"{TITLES[args.hero]}, rendered from a held-out viewpoint during training. "
+                       f"Final test PSNR {hero_res['psnr']:.2f} dB after "
+                       f"{hero_res['minutes']:.0f} minutes on an {gpu}.",
+        },
+        "compare": compare,
+        "profile": bench["variants"],
+        "profile_note": bench["note"],
+        "results": results,
+        "results_note": (
+            f"splatforge numbers: trained for 30,000 steps on an {gpu} with 4 GB of memory, "
+            "at the resolution the dataset ships with, capped at "
+            f"{cfg.get('max_gaussians', 0) / 1e6:.1f} million splats to fit in memory. Paper "
+            "numbers: the authors' per-scene results (Tables 7 and 8 of arXiv:2308.04079), "
+            "trained on an NVIDIA A6000."
+        ),
+    }
+    (story / "data.json").write_text(json.dumps(data, indent=2))
+    print(f"story data: {len(frames)} timelapse frames, {len(compare)} comparison views, "
+          f"{len(results)} scenes")
+
+
+if __name__ == "__main__":
+    main()
