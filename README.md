@@ -1,6 +1,6 @@
 # splatforge
 
-Gaussian splatting, built from the ground up: my own CUDA kernels for training, my own
+Gaussian splatting implemented from scratch: my own CUDA kernels for training, my own
 compressed format, and a WebGPU renderer that draws the result live in the browser. All
 of it trains on my laptop's GTX 1650, which has 4 GB of memory, and you can search the
 scenes with words.
@@ -111,7 +111,7 @@ On Truck it lands a little above the paper, on a GPU with a twelfth of the memor
 
 Segment Anything finds the objects in each training photo and CLIP describes each one
 (with the background greyed out), mixed with CLIP's view of a few larger crops for
-context. That gives every photo a map of what's where. The fun part is getting those 2D
+context. That gives every photo a map of what's where. The next step is getting those 2D
 maps onto the 3D splats without training anything. For a fixed camera, the rasterizer's
 backward pass already computes
 
