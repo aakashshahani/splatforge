@@ -238,7 +238,8 @@ cd web && npm install --ignore-scripts && npx vite   # the site and viewer
 ## Limits
 
 - Training uses the resolution the benchmark scenes come in and caps the scene at 2.5
-  million splats so it fits in 4 GB.
+  million splats so it fits in 4 GB. Dr Johnson still ran out at 2.5 million, so it was
+  trained with a 1.8 million cap; `scripts/reproduce.sh` uses the same caps.
 - The viewer needs WebGPU (current Chrome and Edge, or Safari 26 and later).
 - Search is only as good as CLIP and Segment Anything. Things CLIP knows well light up
   cleanly; very small or unusual things sometimes don't.

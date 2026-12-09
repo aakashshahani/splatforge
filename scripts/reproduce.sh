@@ -15,8 +15,10 @@ source .venv/bin/activate
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 SCENES=${SCENES:-"tandt/truck tandt/train db/playroom db/drjohnson"}
-# a lower cap keeps the biggest scenes inside a 4 GB card (Dr Johnson ran out at 2.5M)
-MAX_GAUSSIANS=${MAX_GAUSSIANS:-2500000}
+# Splat cap. 2.5M fits Truck, Train and Playroom on a 4 GB card; Dr Johnson ran out of
+# memory at 2.5M and was trained with 1.8M. MAX_GAUSSIANS=... overrides it for every scene.
+DEFAULT_CAP=2500000
+declare -A CAP=([drjohnson]=1800000)
 declare -A TITLE=([truck]="Truck" [train]="Train" [playroom]="Playroom" [drjohnson]="Dr Johnson")
 
 mkdir -p outputs
@@ -32,7 +34,7 @@ for s in $SCENES; do
   fi
   log "$id: training"
   if ! python -u scripts/train.py "data/$s" --downscale 1 --iters 30000 --eval-every 7000 \
-      --timelapse-every 100 --max-gaussians "$MAX_GAUSSIANS" --out "outputs/$id" > "outputs/$id.log" 2>&1; then
+      --timelapse-every 100 --max-gaussians "${MAX_GAUSSIANS:-${CAP[$id]:-$DEFAULT_CAP}}" --out "outputs/$id" > "outputs/$id.log" 2>&1; then
     log "$id: training FAILED (see outputs/$id.log)"
     continue
   fi

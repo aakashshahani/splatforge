@@ -77,7 +77,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene")
     ap.add_argument("--out", default="outputs/run")
-    ap.add_argument("--downscale", type=float, default=2)
+    ap.add_argument("--downscale", type=float, default=2,
+                    help="1 trains at full resolution, as reproduce.sh does")
     ap.add_argument("--iters", type=int, default=30_000)
     ap.add_argument("--stop-after", type=int, default=0,
                     help="end early at this step, keeping the --iters schedule (for A/B runs)")
@@ -86,7 +87,8 @@ def main():
     ap.add_argument("--eval-every", type=int, default=5000)
     ap.add_argument("--timelapse-every", type=int, default=0, help="save a frame every N steps")
     ap.add_argument("--no-densify", action="store_true")
-    ap.add_argument("--max-gaussians", type=int, default=3_000_000)
+    ap.add_argument("--max-gaussians", type=int, default=2_500_000,
+                    help="splat cap; 2.5M fits most scenes in 4 GB, see reproduce.sh")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--white-bg", action="store_true")
     ap.add_argument("--lr-means", type=float, default=1.6e-4)

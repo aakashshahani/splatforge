@@ -38,7 +38,9 @@ class DensifyConfig:
     # camera, sky). Measured on Truck at step 7k: 21.57 dB with it, 23.85 dB without.
     prune_screen: bool = False
     max_world_scale: float = 0.1  # fraction of scene extent
-    max_gaussians: int = 3_000_000  # hard cap so a 4 GB GPU never runs out of memory
+    # Hard cap on the splat count. 2.5M fit Truck, Train and Playroom on a 4 GB GPU;
+    # Dr Johnson ran out at 2.5M and needed 1.8M, so this is not a guarantee.
+    max_gaussians: int = 2_500_000
 
 
 class Densifier:
