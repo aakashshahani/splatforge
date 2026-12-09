@@ -221,7 +221,7 @@ I wrote up the math for both backward passes in [docs/backward.md](docs/backward
 ## Tests
 
 ```bash
-pytest          # the CUDA tests skip themselves if there's no GPU
+pytest          # the CUDA tests skip themselves if there's no GPU (so they skip in CI)
 ```
 
 - The PyTorch reference is gradchecked end to end against finite differences in float64.
