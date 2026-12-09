@@ -222,7 +222,7 @@ You'll need Linux or WSL2, an NVIDIA GPU, the CUDA 12 toolkit, Python 3.10+ and 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cu124
-pip install -e ".[dev]"
+pip install -e ".[dev,eval,semantic]"   # eval adds LPIPS, semantic adds CLIP and SAM
 
 # the four benchmark scenes, already preprocessed by the 3DGS authors (650 MB)
 mkdir -p data && cd data
@@ -230,7 +230,7 @@ wget https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/input/tan
 unzip tandt_db.zip && cd ..
 
 scripts/reproduce.sh        # train, evaluate and export all four scenes
-scripts/after_queue.sh      # then make them searchable
+scripts/after_queue.sh      # then make them searchable (waits if reproduce.sh is still running)
 
 cd web && npm install --ignore-scripts && npx vite   # the site and viewer
 ```

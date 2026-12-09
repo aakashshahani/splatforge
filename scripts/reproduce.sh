@@ -5,7 +5,9 @@
 #   SCENES="tandt/truck" scripts/reproduce.sh
 #
 # Finished scenes leave outputs/<id>/DONE and are skipped on the next run, so this
-# can be stopped and restarted. A failed scene is logged and the queue moves on.
+# can be stopped and restarted. A scene is only marked DONE once training, evaluation
+# and export all worked; a failed scene is logged and the queue moves on. Everything
+# printed here also goes to outputs/queue.log, which scripts/after_queue.sh reads.
 
 set -u
 cd "$(dirname "$0")/.."
@@ -17,7 +19,8 @@ SCENES=${SCENES:-"tandt/truck tandt/train db/playroom db/drjohnson"}
 MAX_GAUSSIANS=${MAX_GAUSSIANS:-2500000}
 declare -A TITLE=([truck]="Truck" [train]="Train" [playroom]="Playroom" [drjohnson]="Dr Johnson")
 
-log() { echo "[$(date '+%F %T')] $*"; }
+mkdir -p outputs
+log() { echo "[$(date '+%F %T')] $*" | tee -a outputs/queue.log; }
 
 done_ids=()
 for s in $SCENES; do
@@ -34,11 +37,16 @@ for s in $SCENES; do
     continue
   fi
   log "$id: evaluating"
-  python -u scripts/evaluate.py "outputs/$id" --save-renders >> "outputs/$id.log" 2>&1 \
-    || log "$id: evaluation FAILED"
+  if ! python -u scripts/evaluate.py "outputs/$id" --save-renders >> "outputs/$id.log" 2>&1; then
+    log "$id: evaluation FAILED (see outputs/$id.log)"
+    continue
+  fi
   log "$id: exporting for the web"
-  python -u scripts/export_web.py "outputs/$id" --id "$id" --title "${TITLE[$id]:-$id}" \
-    >> "outputs/$id.log" 2>&1 || log "$id: export FAILED"
+  if ! python -u scripts/export_web.py "outputs/$id" --id "$id" --title "${TITLE[$id]:-$id}" \
+      >> "outputs/$id.log" 2>&1; then
+    log "$id: export FAILED (see outputs/$id.log)"
+    continue
+  fi
   touch "outputs/$id/DONE"
   done_ids+=("$id")
   log "$id: done ($(grep -a -o 'PSNR [0-9.]*  SSIM [0-9.]*  LPIPS [0-9.]*' "outputs/$id.log" | tail -1))"

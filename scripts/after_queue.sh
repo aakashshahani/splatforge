@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Wait for reproduce.sh to finish, then make every finished scene searchable by text.
+# Make every finished scene searchable by text. If reproduce.sh is still running, wait
+# for it first, so this can be started alongside it or after it.
 # (Kept separate so the running queue's script is never edited mid-run.)
 
 set -u
@@ -9,7 +10,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 log() { echo "[$(date '+%F %T')] $*"; }
 
-until grep -q "queue finished" outputs/queue.log 2>/dev/null; do
+while pgrep -f "scripts/reproduce.sh" > /dev/null; do
   sleep 60
 done
 

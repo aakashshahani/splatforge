@@ -15,6 +15,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+# scripts/evaluate.py scores LPIPS
+eval = ["lpips"]
+# scripts/build_semantic.py runs CLIP and Segment Anything
+semantic = ["transformers"]
 
 [tool.setuptools.packages.find]
 include = ["splatforge*"]
