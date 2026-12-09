@@ -17,11 +17,13 @@ interface StoryData {
     dataset: string;
     psnr: number;
     ssim: number;
-    lpips: number;
+    lpips: number; // [-1, 1] inputs, as the lpips package documents
+    lpips_paper?: number | null; // [0, 1] inputs, as the 3DGS authors' metrics.py does
     paper_psnr: number;
     paper_ssim: number;
+    paper_lpips?: number;
     minutes: number;
-    splats: number;
+    splats: number; // as trained
     mb: number;
   }[];
   results_note: string;
@@ -362,11 +364,13 @@ function results(data: StoryData) {
   const t = $<HTMLTableElement>("#results-table");
   const f2 = (x: number) => x.toFixed(2);
   const f3 = (x: number) => x.toFixed(3);
+  const f3n = (x: number | null | undefined) => (x == null ? "n/a" : x.toFixed(3));
   t.innerHTML = `
     <thead>
-      <tr class="group"><th></th><th colspan="3">splatforge</th><th colspan="2">Original paper</th><th colspan="3"></th></tr>
+      <tr class="group"><th></th><th colspan="3">splatforge</th><th colspan="3">Original paper</th><th colspan="4"></th></tr>
       <tr><th scope="col">Scene</th><th scope="col">PSNR</th><th scope="col">SSIM</th><th scope="col">LPIPS</th>
-        <th scope="col">PSNR</th><th scope="col">SSIM</th>
+        <th scope="col">PSNR</th><th scope="col">SSIM</th><th scope="col">LPIPS</th>
+        <th scope="col">LPIPS, [-1, 1] inputs</th>
         <th scope="col">Training</th><th scope="col">Splats</th><th scope="col">Download</th></tr>
     </thead>
     <tbody>
@@ -375,9 +379,11 @@ function results(data: StoryData) {
           (r) => `<tr>
         <td>${r.scene}<span class="scene-set">${r.dataset}</span></td>
         <td data-label="PSNR">${f2(r.psnr)}</td><td data-label="SSIM">${f3(r.ssim)}</td>
-        <td data-label="LPIPS">${f3(r.lpips)}</td>
+        <td data-label="LPIPS">${f3n(r.lpips_paper)}</td>
         <td class="paper" data-label="Paper PSNR">${f2(r.paper_psnr)}</td>
         <td class="paper" data-label="Paper SSIM">${f3(r.paper_ssim)}</td>
+        <td class="paper" data-label="Paper LPIPS">${f3n(r.paper_lpips)}</td>
+        <td data-label="LPIPS, [-1, 1] inputs">${f3(r.lpips)}</td>
         <td data-label="Training">${Math.round(r.minutes)} min</td>
         <td data-label="Splats">${(r.splats / 1e6).toFixed(2)}M</td>
         <td data-label="Download">${r.mb.toFixed(1)} MB</td>

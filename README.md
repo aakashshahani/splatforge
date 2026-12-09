@@ -84,19 +84,29 @@ splitting blobs where detail is missing and deleting the ones that do nothing. A
 
 Scored the same way as the paper: hold out every 8th photo, train on the rest for 30,000
 steps, then compare renders against the held-out photos. Paper numbers are the authors'
-per-scene results from Tables 7 and 8 of
+per-scene results from Tables 7, 8 and 9 of
 [arXiv:2308.04079](https://arxiv.org/abs/2308.04079), which they trained on an A6000.
 
 <!-- results:start -->
-| Scene | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Paper PSNR | Paper SSIM | Training | Splats | Download |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Truck <sub>Tanks and Temples</sub> | **25.46** | **0.886** | 0.176 | 25.19 | 0.879 | 121 min | 1.87M | 35.3 MB |
-| Train <sub>Tanks and Temples</sub> | **21.99** | **0.821** | 0.242 | 21.10 | 0.802 | 94 min | 0.96M | 18.4 MB |
-| Playroom <sub>Deep Blending</sub> | **30.25** | **0.910** | 0.313 | 30.04 | 0.906 | 137 min | 1.75M | 33.3 MB |
-| Dr Johnson <sub>Deep Blending</sub> | **29.31** | **0.905** | 0.320 | 28.77 | 0.899 | 145 min | 1.72M | 32.7 MB |
+| Scene | PSNR ↑ | SSIM ↑ | LPIPS ↓ (paper's way) | Paper PSNR | Paper SSIM | Paper LPIPS | LPIPS, [-1, 1] inputs | Training | Splats | Download |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Truck <sub>Tanks and Temples</sub> | **25.46** | **0.886** | **0.144** | 25.19 | 0.879 | 0.148 | 0.176 | 121 min | 2.00M | 35.3 MB |
+| Train <sub>Tanks and Temples</sub> | **21.99** | **0.821** | **0.200** | 21.10 | 0.802 | 0.218 | 0.242 | 94 min | 1.09M | 18.4 MB |
+| Playroom <sub>Deep Blending</sub> | **30.25** | **0.910** | 0.240 | 30.04 | 0.906 | 0.241 | 0.313 | 137 min | 1.88M | 33.3 MB |
+| Dr Johnson <sub>Deep Blending</sub> | **29.31** | **0.905** | 0.243 | 28.77 | 0.899 | 0.244 | 0.320 | 145 min | 1.80M | 32.7 MB |
 <!-- results:end -->
 
-On Truck it lands a little above the paper, on a GPU with a twelfth of the memory.
+PSNR and SSIM come out above the paper on all four scenes. LPIPS is better on Truck and
+Train and level on Playroom and Dr Johnson (within 0.001), on a GPU with a twelfth of the
+memory. Each scene is one training run (seed 0), so differences of a few tenths of a dB
+or a few thousandths of LPIPS are within what a different seed could change.
+
+LPIPS is computed the way the authors' code does it: renders saved at 8 bits, images fed in
+as [0, 1]. The lpips package documents [-1, 1] inputs, which gives higher numbers for the
+same renders, so that column is there too but is not comparable with the paper. Splats is
+the trained count; the web file drops splats under 1/255 opacity, which is why it is a
+little smaller. The step-7,000 pruning change described below was picked by looking at
+Truck's test PSNR.
 
 ![A held-out photo next to the render from the same camera](assets/compare.jpg)
 

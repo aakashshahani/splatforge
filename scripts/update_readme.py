@@ -14,31 +14,40 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from export_site import DATASET, PAPER, TITLES  # noqa: E402
+from export_site import DATASET, PAPER, TITLES, run_metrics  # noqa: E402
 
 ORDER = ["truck", "train", "playroom", "drjohnson"]
 
 
 def results_table(outputs: Path, web: Path) -> str:
     rows = [
-        "| Scene | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Paper PSNR | Paper SSIM "
-        "| Training | Splats | Download |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Scene | PSNR ↑ | SSIM ↑ | LPIPS ↓ (paper's way) | Paper PSNR | Paper SSIM "
+        "| Paper LPIPS | LPIPS, [-1, 1] inputs | Training | Splats | Download |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
+
+    def bold(text, better):
+        return f"**{text}**" if better else text
+
     for rid in ORDER:
         run = outputs / rid
         if not (run / "metrics.json").exists():
             continue
-        m = json.loads((run / "metrics.json").read_text())["summary"]
+        m = run_metrics(run)
         log = json.loads((run / "log.json").read_text())
         man = json.loads((web / "scenes" / rid / "manifest.json").read_text())
         mb = man["stats"]["download_bytes"] / 2**20
         p = PAPER[rid]
+        lp = m.get("lpips_paper")
+        # bold only a clear LPIPS win; within 0.002 of the paper is a tie on one seed
+        lp_text = "n/a" if lp is None else bold(f"{lp:.3f}", lp < p["lpips"] - 0.002)
+        psnr_text = bold(f"{m['psnr']:.2f}", m["psnr"] > p["psnr"])
+        ssim_text = bold(f"{m['ssim']:.3f}", m["ssim"] > p["ssim"])
         rows.append(
             f"| {TITLES[rid]} <sub>{DATASET[rid]}</sub> "
-            f"| **{m['psnr']:.2f}** | **{m['ssim']:.3f}** "
-            f"| {m['lpips']:.3f} | {p['psnr']:.2f} | {p['ssim']:.3f} "
-            f"| {log[-1]['seconds'] / 60:.0f} min | {man['splats'] / 1e6:.2f}M | {mb:.1f} MB |"
+            f"| {psnr_text} | {ssim_text} | {lp_text} "
+            f"| {p['psnr']:.2f} | {p['ssim']:.3f} | {p['lpips']:.3f} | {m['lpips']:.3f} "
+            f"| {log[-1]['seconds'] / 60:.0f} min | {m['gaussians'] / 1e6:.2f}M | {mb:.1f} MB |"
         )
     return "\n".join(rows)
 

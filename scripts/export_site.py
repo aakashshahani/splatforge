@@ -19,16 +19,75 @@ import numpy as np
 from PIL import Image
 
 # Per-scene "Ours-30K" results from Kerbl et al. 2023, arXiv:2308.04079,
-# Table 7 (SSIM) and Table 8 (PSNR).
+# Table 7 (SSIM), Table 8 (PSNR) and Table 9 (LPIPS).
 PAPER = {
-    "truck": {"psnr": 25.187, "ssim": 0.879},
-    "train": {"psnr": 21.097, "ssim": 0.802},
-    "drjohnson": {"psnr": 28.766, "ssim": 0.899},
-    "playroom": {"psnr": 30.044, "ssim": 0.906},
+    "truck": {"psnr": 25.187, "ssim": 0.879, "lpips": 0.148},
+    "train": {"psnr": 21.097, "ssim": 0.802, "lpips": 0.218},
+    "drjohnson": {"psnr": 28.766, "ssim": 0.899, "lpips": 0.244},
+    "playroom": {"psnr": 30.044, "ssim": 0.906, "lpips": 0.241},
 }
 DATASET = {"truck": "Tanks and Temples", "train": "Tanks and Temples",
            "drjohnson": "Deep Blending", "playroom": "Deep Blending"}
 TITLES = {"truck": "Truck", "train": "Train", "drjohnson": "Dr Johnson", "playroom": "Playroom"}
+
+
+def run_metrics(run: Path) -> dict:
+    """The summary from metrics.json. Runs scored before evaluate.py had lpips_paper get it
+    from metrics_rescored.json (evaluate.py --out), which leaves the original file alone."""
+    m = json.loads((run / "metrics.json").read_text())["summary"]
+    rescored = run / "metrics_rescored.json"
+    if "lpips_paper" not in m and rescored.exists():
+        m["lpips_paper"] = json.loads(rescored.read_text())["summary"]["lpips_paper"]
+    return m
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def results_section(outputs: Path, web: Path, runs: list[str], gpu: str) -> tuple[list, str]:
+    """Rows for the results table and the note under it."""
+    results, caps, reached = [], {}, []
+    for rid in runs:
+        run = outputs / rid
+        metrics = run_metrics(run)
+        log = json.loads((run / "log.json").read_text())
+        manifest = json.loads((web / "scenes" / rid / "manifest.json").read_text())
+        results.append({
+            "scene": TITLES.get(rid, rid), "dataset": DATASET.get(rid, ""),
+            "psnr": metrics["psnr"], "ssim": metrics["ssim"],
+            "lpips": metrics["lpips"], "lpips_paper": metrics.get("lpips_paper"),
+            "paper_psnr": PAPER[rid]["psnr"], "paper_ssim": PAPER[rid]["ssim"],
+            "paper_lpips": PAPER[rid]["lpips"],
+            "minutes": log[-1]["seconds"] / 60,
+            "splats": metrics["gaussians"],  # as trained; the web file drops near-invisible ones
+            "web_splats": manifest["splats"],
+            "mb": manifest["stats"]["download_bytes"] / 2**20,
+        })
+        caps[rid] = json.loads((run / "config.json").read_text()).get("max_gaussians", 0)
+        if max(e["gaussians"] for e in log) >= 0.99 * caps[rid]:
+            reached.append(TITLES.get(rid, rid))
+
+    common = max(set(caps.values()), key=list(caps.values()).count)
+    cap_text = f"with a cap of {common / 1e6:.1f} million splats"
+    others = [f"{caps[r] / 1e6:.1f} million for {TITLES.get(r, r)}" for r in runs
+              if caps[r] != common]
+    if others:
+        cap_text += f" ({_and(others)})"
+    cap_text += (f", which {_and(reached)} reached" if reached
+                 else ", which none of these scenes reached")
+    note = (
+        f"splatforge numbers: one training run per scene (seed 0), 30,000 steps on an {gpu} "
+        f"with 4 GB of memory, at the resolution the dataset ships with, {cap_text}. Splats is "
+        "the trained count; the web file drops the ones under 1/255 opacity. LPIPS is computed "
+        "the way the authors' code does it: renders rounded to 8 bits, images in [0, 1]. The "
+        "lpips package documents [-1, 1] inputs, which gives higher numbers for the same "
+        "renders ("
+        + ", ".join(f"{r['lpips']:.3f}" for r in results)
+        + "). Paper numbers: the authors' per-scene results (Tables 7, 8 and 9 of "
+        "arXiv:2308.04079), trained on an NVIDIA A6000."
+    )
+    return results, note
 
 
 def save_jpg(im: Image.Image, path: Path, width: int, quality: int = 80):
@@ -55,21 +114,12 @@ def main():
         shutil.rmtree(story)
     story.mkdir(parents=True)
 
-    results, manifests, gallery = [], {}, []
+    manifests, gallery = {}, []
     for rid in args.runs:
         run = outputs / rid
-        metrics = json.loads((run / "metrics.json").read_text())["summary"]
-        log = json.loads((run / "log.json").read_text())
+        metrics = run_metrics(run)
         manifest = json.loads((web / "scenes" / rid / "manifest.json").read_text())
         manifests[rid] = manifest
-        stats = manifest["stats"]
-        results.append({
-            "scene": TITLES.get(rid, rid), "dataset": DATASET.get(rid, ""),
-            "psnr": metrics["psnr"], "ssim": metrics["ssim"], "lpips": metrics["lpips"],
-            "paper_psnr": PAPER[rid]["psnr"], "paper_ssim": PAPER[rid]["ssim"],
-            "minutes": log[-1]["seconds"] / 60, "splats": manifest["splats"],
-            "mb": stats["download_bytes"] / 2**20,
-        })
         # gallery tile: the render of a held-out view from the middle of the sequence
         views = json.loads((run / "metrics.json").read_text())["per_view"]
         stem = Path(views[len(views) // 2]["name"]).stem
@@ -110,12 +160,6 @@ def main():
         compare.append({"name": stem, "photo": f"story/{args.hero}/cmp/{stem}_photo.jpg",
                         "render": f"story/{args.hero}/cmp/{stem}_render.jpg", "psnr": v["psnr"]})
 
-    cap = cfg.get("max_gaussians", 0)
-    peak = max(e["gaussians"] for rid in args.runs
-               for e in json.loads((outputs / rid / "log.json").read_text()))
-    cap_text = (f"with a cap of {cap / 1e6:.1f} million splats, which "
-                + ("was reached" if peak >= cap else "none of these scenes reached"))
-
     # link-preview image: a hero-scene render cropped to 1200x630
     if compare:
         im = Image.open(web / compare[len(compare) // 2]["render"]).convert("RGB")
@@ -128,6 +172,7 @@ def main():
 
     bench = json.loads((outputs / "bench.json").read_text())
     gpu = cfg.get("gpu") or bench.get("gpu", "GPU")
+    results, results_note = results_section(outputs, web, args.runs, gpu)
     hero_res = results[args.runs.index(args.hero)]
 
     data = {
@@ -145,12 +190,7 @@ def main():
         "profile": bench["variants"],
         "profile_note": bench["note"],
         "results": results,
-        "results_note": (
-            f"splatforge numbers: trained for 30,000 steps on an {gpu} with 4 GB of memory, "
-            f"at the resolution the dataset ships with, {cap_text}. Paper "
-            "numbers: the authors' per-scene results (Tables 7 and 8 of arXiv:2308.04079), "
-            "trained on an NVIDIA A6000."
-        ),
+        "results_note": results_note,
     }
     (story / "data.json").write_text(json.dumps(data, indent=2))
 
