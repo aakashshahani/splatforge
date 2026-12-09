@@ -129,16 +129,24 @@ class Gaussians(nn.Module):
     @classmethod
     def load_ply(cls, path) -> Gaussians:
         with open(path, "rb") as f:
-            names = []
+            names, n = [], None
             while True:
-                line = f.readline().decode("ascii").strip()
+                raw = f.readline()
+                if not raw:
+                    raise ValueError(f"{path}: PLY header ends before end_header")
+                line = raw.decode("ascii").strip()
                 if line.startswith("element vertex"):
                     n = int(line.split()[-1])
                 elif line.startswith("property"):
                     names.append(line.split()[-1])
                 elif line == "end_header":
                     break
-            data = np.frombuffer(f.read(4 * n * len(names)), dtype="<f4").reshape(n, len(names))
+            if n is None:
+                raise ValueError(f"{path}: PLY header has no 'element vertex' line")
+            body = f.read(4 * n * len(names))
+            if len(body) != 4 * n * len(names):
+                raise ValueError(f"{path}: expected {n} splats, file is truncated")
+            data = np.frombuffer(body, dtype="<f4").reshape(n, len(names))
         col = {name: torch.from_numpy(data[:, i].copy()) for i, name in enumerate(names)}
 
         def stack(prefix, k):

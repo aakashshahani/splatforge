@@ -59,3 +59,21 @@ def test_export_round_trip(tmp_path):
     np.testing.assert_allclose(d["opacities"][:n], opac, atol=0.5 / 255)
     rgb = g.sh_dc.detach().numpy()[idx, 0] * 0.28209479177387814 + 0.5
     np.testing.assert_allclose(d["rgb"][:n], rgb, atol=0.02)
+
+
+def test_export_rejects_bad_codebook_and_empty_scene(tmp_path):
+    import pytest
+
+    n = 50
+    g = Gaussians(
+        means=torch.randn(n, 3),
+        log_scales=torch.full((n, 3), -3.0),
+        quats=torch.randn(n, 4),
+        opacity_logits=torch.full((n, 1), -10.0),  # opacity ~4.5e-5, under 1/255
+        sh_dc=torch.randn(n, 1, 3),
+        sh_rest=torch.randn(n, 15, 3) * 0.1,
+    )
+    with pytest.raises(ValueError, match="codebook_size"):
+        webformat.export(g, tmp_path / "a.sfg", codebook_size=70000, min_opacity=0)
+    with pytest.raises(ValueError, match="no splats left"):
+        webformat.export(g, tmp_path / "b.sfg", codebook_size=16)

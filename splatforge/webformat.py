@@ -115,6 +115,9 @@ def _quantize(v: np.ndarray, lo: np.ndarray, hi: np.ndarray, levels: int) -> np.
 def export(gaussians, path, codebook_size: int = 4096, min_opacity: float = 1 / 255,
            seed: int = 0) -> dict:
     """Write a trained Gaussians model to the .sfg format. Returns a small summary."""
+    if not 1 <= codebook_size <= 65536:
+        raise ValueError(f"codebook_size must be 1..65536 (splats store a u16 index), "
+                         f"got {codebook_size}")
     with torch.no_grad():
         opac = gaussians.opacities.detach().cpu().numpy()
         keep = opac >= min_opacity
@@ -127,6 +130,8 @@ def export(gaussians, path, codebook_size: int = 4096, min_opacity: float = 1 / 
         rest = gaussians.sh_rest.detach()[torch.from_numpy(keep).to(gaussians.sh_rest.device)]
 
     n = len(means)
+    if n == 0:
+        raise ValueError(f"no splats left after dropping those under opacity {min_opacity}")
     kept = np.nonzero(keep)[0]
     order = morton_order(means)
     means, log_s, quats, opac, rgb = means[order], log_s[order], quats[order], opac[order], rgb[

@@ -41,3 +41,29 @@ def test_ply_round_trip(tmp_path):
     for name in ["means", "log_scales", "quats", "opacity_logits", "sh_dc", "sh_rest"]:
         torch.testing.assert_close(getattr(h, name), getattr(g, name))
     assert h.max_sh_degree == 3
+
+
+def _load_in_subprocess(path):
+    # a separate process with a timeout, so a parser that loops forever fails instead of hanging
+    import subprocess
+    import sys
+
+    code = "import sys; from splatforge.gaussians import Gaussians; Gaussians.load_ply(sys.argv[1])"
+    return subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True,
+                          text=True, timeout=60)
+
+
+def test_load_ply_rejects_broken_files(tmp_path):
+    g = Gaussians.from_points(np.random.rand(20, 3).astype(np.float32),
+                              np.full((20, 3), 128, dtype=np.uint8))
+    g.save_ply(tmp_path / "good.ply")
+    good = (tmp_path / "good.ply").read_bytes()
+    cases = {
+        "no_end_header": b"ply\nformat binary_little_endian 1.0\n",
+        "no_vertex_count": b"ply\nformat binary_little_endian 1.0\nproperty float x\nend_header\n",
+        "short_body": good[:-10],
+    }
+    for name, data in cases.items():
+        (tmp_path / f"{name}.ply").write_bytes(data)
+        out = _load_in_subprocess(tmp_path / f"{name}.ply")
+        assert out.returncode != 0 and "ValueError" in out.stderr, (name, out.stderr[-300:])

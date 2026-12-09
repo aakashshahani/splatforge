@@ -66,7 +66,7 @@ def main():
     small_masks = {}
     cache = run / f"sam_masks_{len(imgs)}.pt"
     if args.masks and cache.exists():
-        small_masks = torch.load(cache)
+        small_masks = torch.load(cache, weights_only=True)
         print(f"  masks: loaded {len(small_masks)} from cache", flush=True)
     elif args.masks:
         segmenter = semantic.Segmenter()
