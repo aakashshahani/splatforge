@@ -1,6 +1,6 @@
 """Time a full training step for each stage of the renderer's development.
 
-    python scripts/bench_step.py outputs/truck --old-rev 9840f69
+    python scripts/bench_step.py outputs/truck --old-rev 2af37af
 
 Variants, all on the same trained model at full resolution:
   1. hand-written CUDA rasterizer, projection + SH color through PyTorch autograd

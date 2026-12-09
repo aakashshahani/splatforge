@@ -54,10 +54,14 @@ for s in $SCENES; do
   log "$id: done ($(grep -a -o 'PSNR [0-9.]*  SSIM [0-9.]*  LPIPS [0-9.]*' "outputs/$id.log" | tail -1))"
 done
 
-if [ -f outputs/truck/DONE ]; then
-  log "benchmarking kernel versions on truck"
-  python -u scripts/bench_step.py outputs/truck --old-rev 2af37af --steps 40 > outputs/bench.log 2>&1 \
-    || log "bench FAILED"
+# The slowest kernel version needs more memory than the final 2.0M-splat Truck leaves on a
+# 4 GB card. The published numbers come from an earlier 1.78M-splat Truck run:
+#   BENCH_RUN=outputs/archive/truck_v1 scripts/reproduce.sh
+BENCH_RUN=${BENCH_RUN:-outputs/truck}
+if [ -f "$BENCH_RUN/point_cloud.ply" ]; then
+  log "benchmarking kernel versions on $BENCH_RUN"
+  python -u scripts/bench_step.py "$BENCH_RUN" --old-rev 2af37af --steps 40 > outputs/bench.log 2>&1 \
+    || log "bench FAILED (see outputs/bench.log)"
 fi
 
 if [ ${#done_ids[@]} -gt 0 ]; then

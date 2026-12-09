@@ -136,6 +136,9 @@ your query goes through CLIP's text side (downloaded only if you type something 
 a suggestion) and gets scored against the codebook; matching splats glow and everything
 else fades back.
 
+I've only checked search by eye so far. There's no labelled benchmark behind it, and the
+match threshold is a fixed constant rather than something tuned on data.
+
 ## Things that went wrong along the way
 
 **A pruning rule that silently does nothing.** The paper's code tracks each splat's
@@ -148,9 +151,12 @@ reports 23.51). It's off by default now (`DensifyConfig.prune_screen`).
 
 **Running out of memory at 1.8 million splats.** Densification used to rebuild every
 parameter and its optimizer state on the GPU, so for a moment it held two copies of
-everything. The spike was about 1 GB, which a 4 GB card doesn't have to spare, and the
-first full Truck run crashed less than an hour in. Now each tensor goes through host memory one
-at a time; the spike is 0.24 GB with identical results.
+everything, which a 4 GB card doesn't have to spare, and the first full Truck run crashed
+less than an hour in. Now each tensor goes through host memory one at a time. Measured with
+`scripts/densify_memory.py` (synthetic splats, 10% of them cloned or split in one step), the
+spike above where memory ends up after the step went from 0.74 GB to 0.08 GB at 1.5 million
+splats; at 2 million the old code ran this card out of memory, and the new one spikes
+0.11 GB. Both make the same clone, split and prune decisions.
 
 **fp16 being slower.** I assumed half precision would speed up CLIP. On this card it's
 about 3× slower (GTX 16-series cards have no tensor cores), so everything stays fp32.
@@ -162,7 +168,9 @@ loaded at a time.
 
 ## Performance
 
-One full training step (render, loss, backward, Adam) on a trained Truck scene:
+One full training step (render, loss, backward, Adam) on a trained Truck scene. This was
+measured on an earlier Truck run with 1.78 million splats (`outputs/archive/truck_v1`); on
+the final 2.0 million splat model the slowest version runs out of memory on 4 GB.
 
 <!-- perf:start -->
 | Version | ms / step | Speedup |
@@ -231,10 +239,14 @@ pytest          # the CUDA tests skip themselves if there's no GPU
 ## Running it
 
 You'll need Linux or WSL2, an NVIDIA GPU, the CUDA 12 toolkit, Python 3.10+ and Node 20+.
+The CUDA kernels compile the first time they're used (a minute or two, cached after that),
+which needs `ninja` and an `nvcc` whose major version matches the CUDA build of torch, so
+pick the torch wheel that matches your toolkit. I used torch 2.6 with CUDA 12.4.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cu124
+pip install ninja
 pip install -e ".[dev,eval,semantic]"   # eval adds LPIPS, semantic adds CLIP and SAM
 
 # the four benchmark scenes, already preprocessed by the 3DGS authors (650 MB)
@@ -245,7 +257,17 @@ unzip tandt_db.zip && cd ..
 scripts/reproduce.sh        # train, evaluate and export all four scenes
 scripts/after_queue.sh      # then make them searchable (waits if reproduce.sh is still running)
 
-cd web && npm install --ignore-scripts && npx vite   # the site and viewer
+cd web && npm ci --ignore-scripts && npx vite   # the site and viewer
+```
+
+The site's scenes and story data (`web/public/scenes`, `web/public/story`) are generated,
+not checked in, so a fresh clone shows an empty site until `reproduce.sh` has run. It
+writes them with `scripts/export_web.py` for each scene and `scripts/export_site.py` at the
+end; to redo just that step for runs you already have:
+
+```bash
+python scripts/export_web.py outputs/truck --id truck --title Truck
+python scripts/export_site.py --hero truck --runs truck train playroom drjohnson
 ```
 
 ## Limits
