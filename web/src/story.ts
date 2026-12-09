@@ -1,4 +1,5 @@
 import "./story.css";
+import { getJson } from "./net";
 import { ScenePlayer } from "./player";
 
 // Everything numeric on this page comes from story/data.json, written by
@@ -106,7 +107,7 @@ async function hero(data: StoryData) {
 
 async function ask(data: StoryData) {
   const dir = `${base}scenes/${data.hero.scene}`;
-  const manifest = await (await fetch(`${dir}/manifest.json`)).json();
+  const manifest = await getJson<{ [k: string]: unknown }>(`${dir}/manifest.json`);
   if (!manifest.searchable) return;
   if (!navigator.gpu) {
     // no WebGPU: the section still makes its point with the recorded searches
@@ -326,10 +327,10 @@ function profileChart(data: StoryData) {
   host.innerHTML = `
     <div class="bars">${rows}</div>
     <figcaption>${data.profile_note}</figcaption>
-    <table class="sr-only"><caption>Training step time</caption>
+    <div class="sr-only"><table><caption>Training step time</caption>
       <tr><th>Version</th><th>ms per step</th></tr>
       ${data.profile.map((p) => `<tr><td>${p.label}</td><td>${p.ms.toFixed(1)}</td></tr>`).join("")}
-    </table>`;
+    </table></div>`;
 }
 
 // ------------------------------------------------------------- gallery
@@ -397,7 +398,7 @@ function results(data: StoryData) {
 // ---------------------------------------------------------------- main
 
 async function main() {
-  const data: StoryData = await (await fetch(`${base}story/data.json`)).json();
+  const data = await getJson<StoryData>(`${base}story/data.json`);
   fill("splats", words(data.hero.splats));
   fill("photos", String(data.hero.photos));
   fill("compression", String(Math.round(data.compression)));

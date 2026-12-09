@@ -8,6 +8,7 @@ import "./style.css";
 import { cameraCenter, Controls, fitFocal, frustumLines, Tour, viewMatrix, type CaptureCamera, type Pose, type Vec3 } from "./camera";
 import { AdaptiveResolution } from "./adaptive";
 import { loadScene } from "./loader";
+import { getJson } from "./net";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch, textEncoder } from "./semantic";
 
@@ -60,6 +61,7 @@ function showFallback(reason: string) {
     "no-webgpu": "Your browser does not expose WebGPU.",
     "no-adapter": "WebGPU is available, but no compatible GPU adapter was found.",
     "too-big": "This scene is larger than your GPU allows in a single buffer.",
+    "device-lost": "The browser reset the GPU. Reload the page to try again.",
   };
   $<HTMLElement>(".fallback-detail").textContent = detail[reason] ?? "";
 }
@@ -72,6 +74,9 @@ async function main() {
     showFallback((e as Error).message);
     return;
   }
+  renderer.device.lost.then((info) => {
+    if (info.reason !== "destroyed") showFallback("device-lost");
+  });
   // only switch the panels to frosted glass once we know there's a scene behind them
   for (const el of document.querySelectorAll(".scenes, .modes, .actions button, .about")) {
     el.classList.add("glass");
@@ -83,7 +88,7 @@ async function main() {
     return;
   }
 
-  const scenes: SceneEntry[] = await (await fetch(`${base}scenes/index.json`)).json();
+  const scenes = await getJson<SceneEntry[]>(`${base}scenes/index.json`);
   const nav = $<HTMLElement>(".scenes");
   for (const s of scenes) {
     const b = document.createElement("button");
@@ -154,13 +159,22 @@ async function main() {
     // switching scenes mid-download: drop the old stream instead of letting it keep
     // writing chunks into buffers that now belong to the new scene
     abort?.abort();
-    abort = new AbortController();
+    const ctl = new AbortController();
+    abort = ctl;
     for (const b of nav.querySelectorAll<HTMLButtonElement>("button")) {
       b.setAttribute("aria-current", String(b.dataset.id === id));
     }
     history.replaceState(null, "", `#${id}`);
 
-    const m: Manifest = await (await fetch(`${base}scenes/${id}/manifest.json`)).json();
+    let m: Manifest;
+    try {
+      m = await getJson<Manifest>(`${base}scenes/${id}/manifest.json`, { signal: ctl.signal });
+    } catch (e) {
+      if (currentId === id && (e as Error).name !== "AbortError") console.error(e);
+      return;
+    }
+    // another scene was picked while this manifest was loading
+    if (currentId !== id) return;
     manifest = m;
     renderSceneInfo(m);
     const cam0 = m.cameras[0];
@@ -200,10 +214,10 @@ async function main() {
             if (f >= 1) progress.classList.add("done");
           },
         },
-        abort.signal,
+        ctl.signal,
       );
     } catch (e) {
-      if ((e as Error).name === "AbortError") return;
+      if ((e as Error).name === "AbortError" || currentId !== id) return;
       if ((e as Error).message === "too-big") showFallback("too-big");
       else console.error(e);
     }
@@ -261,12 +275,22 @@ async function main() {
     setChipPressed(null);
   };
   const ensureSearch = (id: string) => {
-    searchLoading ??= SceneSearch.load(`${base}scenes/${id}`).then((s) => {
-      search = s;
-      renderer.setSemantic(s.codes, s.numCodes);
-      searchThreshold = s.threshold;
-      return s;
-    });
+    if (!searchLoading) {
+      const p = SceneSearch.load(`${base}scenes/${id}`).then((s) => {
+        // only bind into the renderer if this is still the scene on screen
+        if (id === currentId) {
+          search = s;
+          renderer.setSemantic(s.codes, s.numCodes);
+          searchThreshold = s.threshold;
+        }
+        return s;
+      });
+      // a failed load is not kept, so the next search tries again
+      p.catch(() => {
+        if (searchLoading === p) searchLoading = null;
+      });
+      searchLoading = p;
+    }
     return searchLoading;
   };
   const runQuery = async (label: string, embedding: () => Promise<ArrayLike<number>>) => {

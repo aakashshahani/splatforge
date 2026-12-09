@@ -80,6 +80,7 @@ export async function loadScene(url: string, cb: LoadCallbacks, signal?: AbortSi
     const chunks = dv.getUint32(12, true);
     const shDegree = dv.getUint32(16, true);
     const k = dv.getUint32(20, true);
+    if (shDegree > 3 || k > 65536 || chunks !== Math.ceil(splats / CHUNK)) throw new Error("bad-format");
     const restDim = 3 * ((shDegree + 1) ** 2 - 1);
     const cbBytes = k * restDim * 2;
     const start = 24 + cbBytes + ((4 - (cbBytes % 4)) % 4);
@@ -93,7 +94,7 @@ export async function loadScene(url: string, cb: LoadCallbacks, signal?: AbortSi
 
   const drainChunks = () => {
     if (!header) return;
-    const available = Math.floor((len - dataStart) / CHUNK_BYTES);
+    const available = Math.min(Math.floor((len - dataStart) / CHUNK_BYTES), header.chunks - nextChunk);
     if (available <= 0) return;
     const headers = new Float32Array(available * 18);
     const words = new Uint32Array(available * CHUNK * 5);
@@ -125,5 +126,8 @@ export async function loadScene(url: string, cb: LoadCallbacks, signal?: AbortSi
     }
     if (done) break;
   }
+  const h = header as SceneHeader | null;
+  if (!h) throw new Error("bad-format");
+  if (nextChunk < h.chunks) throw new Error("truncated");
   cb.onProgress(1);
 }

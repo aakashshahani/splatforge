@@ -4,6 +4,9 @@ import sortSrc from "./shaders/sort.wgsl?raw";
 import linesSrc from "./shaders/lines.wgsl?raw";
 import type { SceneHeader } from "./loader";
 
+// 1024 block sums (sort.wgsl scan_sums) x 4096 keys per sum
+export const MAX_SORT_KEYS = 4_194_304;
+
 export const SPLAT_WORDS = 5;
 export const CHUNK = 256;
 const CHUNK_FLOATS = 18;
@@ -29,7 +32,7 @@ export interface FrameParams {
 
 /** GPU-driven splat renderer: preprocess -> radix sort -> instanced draw, every frame. */
 export class SplatRenderer {
-  private device: GPUDevice;
+  readonly device: GPUDevice;
   private context: GPUCanvasContext;
   private format: GPUTextureFormat;
 
@@ -87,6 +90,12 @@ export class SplatRenderer {
         maxStorageBuffersPerShaderStage: Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage),
       },
     });
+    device.addEventListener("uncapturederror", (e) => {
+      console.error("WebGPU error:", (e as GPUUncapturedErrorEvent).error.message);
+    });
+    device.lost.then((info) => {
+      if (info.reason !== "destroyed") console.error(`WebGPU device lost: ${info.message}`);
+    });
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("no-context");
     const format = navigator.gpu.getPreferredCanvasFormat();
@@ -95,8 +104,10 @@ export class SplatRenderer {
   }
 
   get maxSplats(): number {
-    // the largest per-splat storage buffer is the 32-byte screen-space record
-    return Math.floor(this.device.limits.maxStorageBufferBindingSize / 32);
+    // the largest per-splat storage buffer is the 32-byte screen-space record. The radix
+    // sort also has a ceiling: its block sums fit 1024 entries, one per 4096 keys, so it
+    // handles at most 4,194,304 splats however big the GPU's buffers are.
+    return Math.min(Math.floor(this.device.limits.maxStorageBufferBindingSize / 32), MAX_SORT_KEYS);
   }
 
   /** Allocate everything for a scene once its header is known. */

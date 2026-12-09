@@ -2,6 +2,8 @@
 // image embeddings (see scripts/build_semantic.py). A query is embedded with CLIP's
 // text tower and scored against each code with LERF-style relevancy.
 
+import { getJson } from "./net";
+
 export interface Suggestion {
   label: string;
   embedding: number[];
@@ -55,7 +57,7 @@ export class SceneSearch {
 
   static async load(dir: string): Promise<SceneSearch> {
     const [meta, bytes] = await Promise.all([
-      fetch(`${dir}/semantic.json`).then((r) => r.json() as Promise<Meta>),
+      getJson<Meta>(`${dir}/semantic.json`),
       fetchBytes(`${dir}/semantic.bin.gz`),
     ]);
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

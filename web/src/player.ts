@@ -6,6 +6,7 @@ import {
 } from "./camera";
 import { AdaptiveResolution } from "./adaptive";
 import { loadScene } from "./loader";
+import { getJson } from "./net";
 import { SplatRenderer } from "./renderer";
 import { SceneSearch } from "./semantic";
 
@@ -65,7 +66,7 @@ export class ScenePlayer {
     opts: { speed?: number; still?: boolean; parallax?: number; onProgress?: (f: number) => void } = {},
   ) {
     const renderer = await SplatRenderer.create(canvas);
-    const manifest: Manifest = await (await fetch(`${dir}/manifest.json`)).json();
+    const manifest = await getJson<Manifest>(`${dir}/manifest.json`);
     const c0 = manifest.cameras[0];
     const still: Pose = { position: cameraCenter(c0) as Vec3, R: c0.R };
     const player = new ScenePlayer(canvas, renderer, manifest, dir,
