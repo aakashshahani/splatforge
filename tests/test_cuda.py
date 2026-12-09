@@ -1,4 +1,10 @@
-"""The CUDA rasterizer must agree with the PyTorch reference, forward and backward."""
+"""The CUDA rasterizer must agree with the PyTorch reference, forward and backward.
+
+Tolerances are about ten times the largest error measured on these cases (GTX 1650,
+three runs): rasterizer forward 9.5e-7 abs, gradients 1.4e-6 relative to the largest
+gradient; fused path forward 1.5e-5 abs (means2d, in pixels), gradients 8.2e-6, SH
+gradients per basis 3.2e-6.
+"""
 
 import pytest
 import torch
@@ -68,13 +74,13 @@ def test_matches_reference(n, width, height, kw):
     (r1, a1, d1), g1 = run(render_ref.rasterize, p, colors, opac, bg, width, height)
     (r2, a2, d2), g2 = run(cuda.rasterize, p, colors, opac, bg, width, height)
 
-    torch.testing.assert_close(r2, r1, atol=2e-5, rtol=1e-4)
-    torch.testing.assert_close(a2, a1, atol=2e-5, rtol=1e-4)
-    torch.testing.assert_close(d2, d1, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(r2, r1, atol=5e-6, rtol=0)
+    torch.testing.assert_close(a2, a1, atol=5e-6, rtol=0)
+    torch.testing.assert_close(d2, d1, atol=1e-5, rtol=0)
     for name, x, y in zip(["means2d", "conics", "colors", "opacities", "depths"], g2, g1):
         scale = y.abs().max().clamp_min(1e-6)
         err = (x - y).abs().max() / scale
-        assert err < 2e-3, f"{name}: max relative error {err:.2e}"
+        assert err < 2e-5, f"{name}: max relative error {err:.2e}"
 
 
 def test_empty_scene_is_background():
@@ -113,8 +119,7 @@ def _random_gaussians(n, seed, dev="cuda"):
     )
 
 
-@pytest.mark.parametrize("degree", [0, 1, 2, 3])
-def test_fused_render_matches_reference(degree):
+def _fused_vs_reference(degree):
     from splatforge import cuda
 
     width, height = 72, 56
@@ -135,17 +140,38 @@ def test_fused_render_matches_reference(degree):
         grads = torch.autograd.grad(loss, list(leaves.values()))
         results.append((out, dict(zip(leaves, grads))))
 
-    (o1, g1), (o2, g2) = results
+    return results
+
+
+@pytest.mark.parametrize("degree", [0, 1, 2, 3])
+def test_fused_render_matches_reference(degree):
+    (o1, g1), (o2, g2) = _fused_vs_reference(degree)
     assert (o1["radii"] == o2["radii"]).all()
     assert (o1["radii"] > 0).sum() > 300
     vis = o1["radii"] > 0  # culled splats have no defined screen position
-    torch.testing.assert_close(o2["means2d"][vis], o1["means2d"][vis], atol=1e-3, rtol=1e-5)
-    for k in ("rgb", "alpha", "depth"):
-        torch.testing.assert_close(o2[k], o1[k], atol=5e-5, rtol=1e-4)
-    for k in params:
+    torch.testing.assert_close(o2["means2d"][vis], o1["means2d"][vis], atol=2e-4, rtol=0)
+    torch.testing.assert_close(o2["rgb"], o1["rgb"], atol=2e-5, rtol=0)
+    torch.testing.assert_close(o2["alpha"], o1["alpha"], atol=2e-5, rtol=0)
+    torch.testing.assert_close(o2["depth"], o1["depth"], atol=1e-4, rtol=0)
+    for k in g1:
         scale = g1[k].abs().max().clamp_min(1e-6)
         err = ((g2[k] - g1[k]).abs().max() / scale).item()
-        assert err < 5e-3, f"{k}: max relative error {err:.2e}"
+        assert err < 1e-4, f"{k}: max relative error {err:.2e}"
+
+
+@pytest.mark.parametrize("degree", [1, 2, 3])
+def test_sh_gradients_match_per_basis(degree):
+    """Each SH basis on its own scale, so a wrong constant in a small high band shows up."""
+    (_, g1), (_, g2) = _fused_vs_reference(degree)
+    used = (degree + 1) ** 2
+    for b in range(used):
+        ref, got = g1["sh"][:, b], g2["sh"][:, b]
+        assert ref.abs().max() > 0, f"basis {b} got no gradient"
+        err = ((got - ref).abs().max() / ref.abs().max()).item()
+        assert err < 5e-5, f"degree {degree}, basis {b}: max relative error {err:.2e}"
+    # bands above the active degree do not affect the image
+    if used < g2["sh"].shape[1]:
+        assert g2["sh"][:, used:].abs().max() == 0
 
 
 def test_lifting_a_constant_feature_map_returns_it():

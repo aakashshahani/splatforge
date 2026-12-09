@@ -72,8 +72,9 @@ splitting blobs where detail is missing and deleting the ones that do nothing. A
   view-dependent color in one go, with its own analytic backward pass.
 - Densification (clone, split, prune) that carries the Adam state along through every
   change.
-- A plain PyTorch renderer that all the CUDA is tested against. The kernels agree with it
-  to about 1e-7 going forward and about 1e-6 for every gradient.
+- A plain PyTorch renderer that all the CUDA is tested against. The rasterizer agrees with
+  it to under 1e-6 going forward and about 1e-6 on every gradient (relative to the largest
+  one); the fused projection kernel to about 1e-5. The tests hold both to ten times that.
 - A streaming format for the web, about 13× smaller than the trained PLY.
 - A WebGPU viewer with its own radix sort written in WGSL.
 - Text search: every splat carries a CLIP embedding, carried onto the splats through the
@@ -210,7 +211,9 @@ pytest          # the CUDA tests skip themselves if there's no GPU
   splat.
 - The CUDA kernels match the reference forward and backward for SH degrees 0 to 3,
   including early termination, the 1/255 alpha cutoff, frustum clamping and splats behind
-  the camera.
+  the camera. The SH color gradients are also checked one basis at a time.
+- The train/test split is checked against the paper's protocol (every 8th photo by name),
+  and SSIM and PSNR against known values and an independent NumPy SSIM.
 - Lifting a constant feature map gives back that constant on every visible splat.
 - The WGSL radix sort has a self-test in the browser (`viewer.html?selftest`) that checks
   order, stability and that nothing gets lost, up to a million keys.
