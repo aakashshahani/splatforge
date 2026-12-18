@@ -9,3 +9,6 @@ dist/
 data/
 outputs/
 .pytest_cache/
+
+# personal notes for Claude Code; never committed
+CLAUDE.local.md
