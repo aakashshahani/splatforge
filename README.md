@@ -45,8 +45,8 @@ so the numbers line up directly:
 
 **What makes it hard?** Doing all of that fast enough to be practical means writing code
 that runs directly on the graphics card, thousands of tiny calculations in parallel. Most
-people use the original authors' code or a library for that part. I wrote every piece
-myself, and made it fit on a laptop graphics card with 4 GB of memory when the research
+people use the original authors' code or a library for that part. I wrote it
+myself, except the sort inside the CUDA rasterizer (NVIDIA's CUB library), and made it fit on a laptop graphics card with 4 GB of memory when the research
 used one with 48 GB.
 
 ## Why I built this
@@ -54,8 +54,8 @@ used one with 48 GB.
 I wanted to actually understand 3D Gaussian Splatting
 ([Kerbl et al., SIGGRAPH 2023](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/))
 instead of running someone else's code, so I set myself a rule: no reference
-implementation and no splatting library. Every layer gets written by hand, from the
-gradient math up to the pixels on screen.
+implementation and no splatting library. Every layer that is specific to splatting gets written by hand, from
+the gradient math up to the pixels on screen.
 
 The idea is simple. A scene is millions of small, soft, semi-transparent colored blobs.
 Training renders them from the exact spot each photo was taken, compares the render with
@@ -65,7 +65,7 @@ splitting blobs where detail is missing and deleting the ones that do nothing. A
 
 ## What's in here
 
-- A differentiable rasterizer in CUDA: tile binning, a GPU radix sort, front-to-back
+- A differentiable rasterizer in CUDA: tile binning, a GPU radix sort (NVIDIA's CUB), front-to-back
   blending, and a backward pass I derived by hand. It rebuilds transparency by division on
   the way back, so it never has to store per-pixel lists.
 - A fused kernel that projects every splat, works out its 2D shape and evaluates its
@@ -207,7 +207,7 @@ photos ──► COLMAP cameras + sparse points
 
 | Where | What |
 |---|---|
-| `splatforge/csrc/rasterize.cu` | Tile binning, radix sort, forward and backward rasterization |
+| `splatforge/csrc/rasterize.cu` | Tile binning, sorting (through CUB), forward and backward rasterization |
 | `splatforge/csrc/preprocess.cu` | Projection, 2D shape and SH color, forward and backward |
 | `splatforge/render_ref.py` | The slow PyTorch renderer everything is checked against |
 | `splatforge/densify.py` | Clone, split and prune, with the optimizer state kept in sync |
