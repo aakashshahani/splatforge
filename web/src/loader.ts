@@ -1,6 +1,7 @@
 // Streams a gzipped .sfg scene and hands complete chunks to the renderer as they arrive.
 // See splatforge/webformat.py for the layout.
 
+const VERSION = 1;
 const CHUNK = 256;
 const CHUNK_HEADER_BYTES = 72;
 const CHUNK_BYTES = CHUNK_HEADER_BYTES + CHUNK * 20;
@@ -46,12 +47,17 @@ export async function loadScene(url: string, cb: LoadCallbacks, signal?: AbortSi
   // Servers may or may not have already undone the gzip (Content-Encoding), so look at the
   // bytes: inflate only if they still start with the gzip magic number.
   const raw = res.body.getReader();
-  const first = await raw.read();
-  const head = first.value ?? new Uint8Array(0);
+  let head = new Uint8Array(0);
+  let ended = false;
+  while (head.byteLength < 2 && !ended) {
+    const { done, value } = await orStalled(raw.read());
+    ended = done;
+    if (value) head = new Uint8Array([...head, ...value]);
+  }
   const replay = new ReadableStream<Uint8Array>({
     start(ctl) {
       if (head.byteLength) ctl.enqueue(head);
-      if (first.done) ctl.close();
+      if (ended) ctl.close();
     },
     async pull(ctl) {
       const { done, value } = await raw.read();
@@ -86,7 +92,7 @@ export async function loadScene(url: string, cb: LoadCallbacks, signal?: AbortSi
     if (len < 24) return;
     const dv = new DataView(buf.buffer, buf.byteOffset, len);
     const magic = String.fromCharCode(buf[0], buf[1], buf[2], buf[3]);
-    if (magic !== "SFG1") throw new Error("bad-format");
+    if (magic !== "SFG1" || dv.getUint32(4, true) !== VERSION) throw new Error("bad-format");
     const splats = dv.getUint32(8, true);
     const chunks = dv.getUint32(12, true);
     const shDegree = dv.getUint32(16, true);
