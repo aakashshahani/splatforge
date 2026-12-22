@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from splatforge import webformat
@@ -77,3 +78,13 @@ def test_export_rejects_bad_codebook_and_empty_scene(tmp_path):
         webformat.export(g, tmp_path / "a.sfg", codebook_size=70000, min_opacity=0)
     with pytest.raises(ValueError, match="no splats left"):
         webformat.export(g, tmp_path / "b.sfg", codebook_size=16)
+
+
+def test_a_file_from_another_format_version_is_refused(tmp_path):
+    path = tmp_path / "s.sfg"
+    path.write_bytes(b"SFG1" + (2).to_bytes(4, "little") + bytes(16))
+    with pytest.raises(ValueError, match="version 2"):
+        webformat.load(path)
+    path.write_bytes(b"PLY!" + bytes(20))
+    with pytest.raises(ValueError, match="not an .sfg"):
+        webformat.load(path)

@@ -215,8 +215,11 @@ def export(gaussians, path, codebook_size: int = 4096, min_opacity: float = 1 / 
 def load(path) -> dict:
     """Decode an .sfg file back into float arrays (used by tests and for checking quality)."""
     data = open(path, "rb").read()
-    assert data[:4] == MAGIC, "not an .sfg file"
+    if data[:4] != MAGIC:
+        raise ValueError("not an .sfg file")
     version, n, num_chunks, degree, k = struct.unpack_from("<5I", data, 4)
+    if version != VERSION:
+        raise ValueError(f"this .sfg file is format version {version}; only {VERSION} can be read")
     rest_dim = 3 * ((degree + 1) ** 2 - 1)
     off = 24
     codebook = np.frombuffer(data, "<f2", k * rest_dim, off).reshape(k, rest_dim)
