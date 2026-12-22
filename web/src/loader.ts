@@ -28,6 +28,17 @@ function halfToFloat(h: number): number {
   return (s ? -1 : 1) * 2 ** (e - 15) * (1 + f / 1024);
 }
 
+const STALL_MS = 30_000;
+
+/** `next`, or an error if nothing arrives: a connection can go quiet without closing. */
+function orStalled<T>(next: Promise<T>): Promise<T> {
+  let timer = 0;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("stalled")), STALL_MS) as unknown as number;
+  });
+  return Promise.race([next, stalled]).finally(() => clearTimeout(timer));
+}
+
 export async function loadScene(url: string, cb: LoadCallbacks, signal?: AbortSignal) {
   const res = await fetch(url, { signal });
   if (!res.ok || !res.body) throw new Error(`load-failed:${res.status}`);
@@ -117,7 +128,7 @@ export async function loadScene(url: string, cb: LoadCallbacks, signal?: AbortSi
   };
 
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await orStalled(reader.read());
     if (value) {
       append(value);
       if (!header) tryHeader();

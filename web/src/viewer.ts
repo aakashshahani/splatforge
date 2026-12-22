@@ -61,8 +61,13 @@ function showFallback(reason: string) {
     "no-webgpu": "Your browser does not expose WebGPU.",
     "no-adapter": "WebGPU is available, but no compatible GPU adapter was found.",
     "too-big": "This scene is larger than your GPU allows in a single buffer.",
+    "load-failed": "This scene did not finish loading. Reload the page to try again.",
     "device-lost": "The browser reset the GPU. Reload the page to try again.",
   };
+  if (reason === "load-failed") {
+    $<HTMLElement>(".fallback h1").textContent = "The scene did not load";
+    $<HTMLElement>(".fallback p").hidden = true; // the one about browsers: this one is fine
+  }
   $<HTMLElement>(".fallback-detail").textContent = detail[reason] ?? "";
 }
 
@@ -88,7 +93,14 @@ async function main() {
     return;
   }
 
-  const scenes = await getJson<SceneEntry[]>(`${base}scenes/index.json`);
+  let scenes: SceneEntry[];
+  try {
+    scenes = await getJson<SceneEntry[]>(`${base}scenes/index.json`);
+  } catch (e) {
+    console.error(e);
+    showFallback("load-failed");
+    return;
+  }
   const nav = $<HTMLElement>(".scenes");
   for (const s of scenes) {
     const b = document.createElement("button");
@@ -170,7 +182,10 @@ async function main() {
     try {
       m = await getJson<Manifest>(`${base}scenes/${id}/manifest.json`, { signal: ctl.signal });
     } catch (e) {
-      if (currentId === id && (e as Error).name !== "AbortError") console.error(e);
+      if (currentId === id && (e as Error).name !== "AbortError") {
+        console.error(e);
+        showFallback("load-failed");
+      }
       return;
     }
     // another scene was picked while this manifest was loading
@@ -219,7 +234,10 @@ async function main() {
     } catch (e) {
       if ((e as Error).name === "AbortError" || currentId !== id) return;
       if ((e as Error).message === "too-big") showFallback("too-big");
-      else console.error(e);
+      else {
+        console.error(e);
+        showFallback("load-failed");
+      }
     }
   }
 
