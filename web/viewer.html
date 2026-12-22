@@ -20,7 +20,7 @@
     <div class="progress" aria-hidden="true"><span></span></div>
 
     <header class="top">
-      <a class="brand" href="https://github.com/aakashshahani/splatforge">splatforge</a>
+      <h1 class="brand"><a href="./" title="Back to the splatforge home page">splatforge</a></h1>
       <nav class="scenes" aria-label="Scenes"></nav>
     </header>
 
@@ -29,7 +29,7 @@
         <input id="search-input" type="search" placeholder="Search this scene" aria-label="Search this scene" autocomplete="off" spellcheck="false" />
         <button type="button" class="search-clear" aria-label="Clear search" hidden>×</button>
       </form>
-      <div class="chips" aria-label="Suggestions"></div>
+      <div class="chips" role="group" aria-label="Suggested searches"></div>
       <p class="search-status" aria-live="polite"></p>
     </div>
 
@@ -56,7 +56,7 @@
 
     <aside id="about" class="about" hidden>
       <button class="close" aria-label="Close">×</button>
-      <h1 id="about-title">Truck</h1>
+      <h2 id="about-title" class="about-title">Truck</h2>
       <p class="lede">
         This scene is a cloud of about <span data-k="splats-words">two million</span> small,
         semi-transparent, colored blobs, fit to a set of photos until any new view of them looks
@@ -69,7 +69,7 @@
       <p>
         A compute shader decodes and projects every splat to a screen-space ellipse with its
         view-dependent color. A radix sort, also on the GPU, orders them by depth, and they are
-        blended back to front. The view modes above show the pieces: Ellipsoids draws each splat
+        blended back to front. The view buttons at the bottom of the screen show the pieces: Ellipsoids draws each splat
         as a solid disc, Centers shows where they sit, and Depth colors them by distance.
       </p>
       <p class="links">
