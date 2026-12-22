@@ -222,6 +222,7 @@ I wrote up the math for both backward passes in [docs/backward.md](docs/backward
 
 ```bash
 pytest          # the CUDA tests skip themselves if there's no GPU (so they skip in CI)
+cd web && npm test    # the viewer's scene loader and camera, Node 22.7+
 ```
 
 - The PyTorch reference is gradchecked end to end against finite differences in float64.
@@ -233,6 +234,9 @@ pytest          # the CUDA tests skip themselves if there's no GPU (so they skip
 - The train/test split is checked against the paper's protocol (every 8th photo by name),
   and SSIM and PSNR against known values and an independent NumPy SSIM.
 - Lifting a constant feature map gives back that constant on every visible splat.
+- The viewer's loader reads a small scene file number for number as Python does, whole or in
+  7-byte pieces, and refuses cut-off files and format versions it doesn't know. The camera math
+  is tested too; drawing on the GPU is not covered by an automated test.
 - The WGSL radix sort has a self-test in the browser (`viewer.html?selftest`) that checks
   order, stability and that nothing gets lost, up to a million keys.
 
